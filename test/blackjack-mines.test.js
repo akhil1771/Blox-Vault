@@ -456,7 +456,7 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 1,019\*\*/);
   assert.equal(buttonsIn(finalPanel).length, 25);
   assert.ok(buttonsIn(finalPanel).every((button) => button.disabled === true));
-  assert.ok(buttonsIn(finalPanel).every((button) => button.label !== 'Mine'));
+  assert.ok(buttonsIn(finalPanel).every((button) => button.label !== '💣'));
   assert.equal(store.state.wallet.balance, 1019);
   assert.equal(store.state.wallet.gamesPlayed, 1);
   assert.equal(store.state.wallet.wins, 1);
@@ -499,7 +499,7 @@ test('mines shows mines in red and a red loss when a tile is a mine', async () =
   const finalButtons = buttonsIn(finalPanel);
   assert.equal(finalButtons.length, 25);
   assert.ok(finalButtons.every((button) => button.disabled === true));
-  assert.equal(finalButtons.filter((button) => button.label === 'Mine').length, 3);
+  assert.equal(finalButtons.filter((button) => button.label === '💣').length, 3);
   assert.equal(finalButtons.filter((button) => button.style === ButtonStyle.Danger).length, 3);
   assert.equal(store.state.wallet.balance, 895);
   assert.equal(store.state.wallet.gamesPlayed, 1);

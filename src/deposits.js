@@ -1,6 +1,6 @@
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import { randomBytes } from 'node:crypto';
-import { depositLogPanel, depositPaymentPanel, depositRequestPanel } from './ui.js';
+import { depositDeclinedPanel, depositLogPanel, depositPaymentPanel, depositRequestPanel } from './ui.js';
 
 const REQUEST_CHANNEL_NAME = 'deposit-request';
 const LOG_CHANNEL_NAME = 'deposit-logs';
@@ -50,6 +50,48 @@ export class DepositManager {
     return this.#resolveChannel(guild, LOG_CHANNEL_NAME, true);
   }
 
+  async #resolveAdminCategory(guild, create) {
+    const existing = guild.channels.cache.find(
+      (c) => c.type === ChannelType.GuildCategory && c.name === 'Blox Vault Admin',
+    );
+    if (existing) {
+      return existing;
+    }
+    if (!create) {
+      return null;
+    }
+    try {
+      const fetched = await guild.channels.fetch();
+      const found = fetched?.find?.(
+        (c) => c.type === ChannelType.GuildCategory && c.name === 'Blox Vault Admin',
+      );
+      if (found) {
+        return found;
+      }
+    } catch {
+      // Fall back to creation below.
+    }
+    const overwrites = [
+      { id: this.#client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ManageChannels] },
+      { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+    ];
+    if (this.#staffRoleId) {
+      overwrites.push({
+        id: this.#staffRoleId,
+        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
+      });
+    }
+    try {
+      return await guild.channels.create({
+        name: 'Blox Vault Admin',
+        type: ChannelType.GuildCategory,
+        permissionOverwrites: overwrites,
+      });
+    } catch {
+      return null;
+    }
+  }
+
   async #resolveChannel(guild, name, create) {
     let channel = guild.channels.cache.find(
       (c) => c.type === ChannelType.GuildText && c.name === name,
@@ -73,18 +115,20 @@ export class DepositManager {
 
     const overwrites = [
       { id: this.#client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels] },
+      { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
     ];
     if (this.#staffRoleId) {
       overwrites.push({
         id: this.#staffRoleId,
         allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
       });
-      overwrites.push({ id: guild.id, deny: [PermissionFlagsBits.ViewChannel] });
     }
 
+    const category = await this.#resolveAdminCategory(guild, true);
     channel = await guild.channels.create({
       name,
       type: ChannelType.GuildText,
+      parent: category?.id ?? null,
       permissionOverwrites: overwrites,
     });
     return channel;
@@ -224,7 +268,10 @@ export class DepositManager {
       if (state.userId !== user.id) {
         throw new Error('Not the depositor.');
       }
-      if (state.status !== 'awaiting_payment') {
+      if (
+        state.status !== 'awaiting_payment' &&
+        state.status !== 'declined'
+      ) {
         return state;
       }
       state.transactionId = transactionId ? String(transactionId).trim() : null;
@@ -243,8 +290,8 @@ export class DepositManager {
       if (!state) {
         throw new Error('Deposit request not found.');
       }
-      if (state.status !== 'verifying' && state.status !== 'awaiting_payment') {
-        // allow approve from verifying only ideally
+      if (state.status !== 'verifying') {
+        throw new Error('This deposit is not waiting for verification.');
       }
       state.status = 'completed';
 
@@ -297,6 +344,9 @@ export class DepositManager {
       const state = this.#requests.get(requestId);
       if (!state) {
         throw new Error('Deposit request not found.');
+      }
+      if (state.status !== 'verifying' && state.status !== 'awaiting_payment') {
+        throw new Error('This deposit is not waiting for verification.');
       }
       state.status = 'declined';
       await this.#editRequestMessage(state);

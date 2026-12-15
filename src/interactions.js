@@ -10,6 +10,7 @@ import {
   blackjackPanel,
   depositExistingPanel,
   depositOpenedPanel,
+  depositRequestPanel,
   depositSoonPanel,
   errorPanel,
   expiredGamePanel,
@@ -1963,9 +1964,29 @@ export function createInteractionHandler({
           }
           await interaction.deferUpdate();
           try {
-            await deposits.approve(requestId, interaction.user);
+            const updated = await deposits.approve(requestId, interaction.user);
+            await editPanel(
+              interaction,
+              depositRequestPanel({
+                requestId: updated.id,
+                reference: updated.reference,
+                userId: updated.userId,
+                amount: updated.amount,
+                status: updated.status,
+                gamepassLink: updated.gamepassLink,
+                transactionId: updated.transactionId,
+              }),
+            );
+            await interaction.followUp({
+              components: [basePanel({ title: 'Deposit Approved', quote: ['The deposit request was approved and the wallet was credited.'] })],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
           } catch (error) {
             logger.warn(`[interactions] approve failed: ${error.message}`);
+            await interaction.followUp({
+              components: [errorPanel('Approval Failed', error.message || 'Could not approve this deposit.')],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
           }
           return;
         }
@@ -1977,9 +1998,29 @@ export function createInteractionHandler({
           }
           await interaction.deferUpdate();
           try {
-            await deposits.decline(requestId, interaction.user);
+            const updated = await deposits.decline(requestId, interaction.user);
+            await editPanel(
+              interaction,
+              depositRequestPanel({
+                requestId: updated.id,
+                reference: updated.reference,
+                userId: updated.userId,
+                amount: updated.amount,
+                status: updated.status,
+                gamepassLink: updated.gamepassLink,
+                transactionId: updated.transactionId,
+              }),
+            );
+            await interaction.followUp({
+              components: [basePanel({ title: 'Deposit Declined', quote: ['The deposit request was declined. The depositor can try again.'] })],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
           } catch (error) {
             logger.warn(`[interactions] decline failed: ${error.message}`);
+            await interaction.followUp({
+              components: [errorPanel('Decline Failed', error.message || 'Could not decline this deposit.')],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
           }
           return;
         }

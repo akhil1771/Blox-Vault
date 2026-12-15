@@ -8,7 +8,7 @@ A Discord gambling and Robux wallet bot. It has eight slash games, animated resu
 | --- | --- |
 | `/wallet` | Shows your profile picture, name, balance, games played, wins, win rate, total wagered, and total winnings. It also has **Deposit** and **My Room** buttons. Everyone in the channel can see the reply. |
 | `/account` | Shows your account dashboard: available balance, active coin, pending withdrawals, overall profit and loss, bets, win rate, and your private room. It also has **Wallet**, **Deposit**, and **My Room** buttons. Everyone in the channel can see the reply. |
-| `/deposit` | Opens a private ticket channel for you. You pick a Robux amount from the menu and the bot replies that deposits are coming soon. |
+| `/deposit` | Opens a private ticket channel. You pick a Robux amount, an admin sends a gamepass link, and you pay and enter your transaction ID for verification. |
 | `/room` | Opens your private room panel. If you do not own a room, it shows room plans to buy. If you own a room, it shows **Add Member**, **Remove Member**, and **Close Room** in a dropdown. |
 | `/fair [seed]` | Shows how provably fair verification works. Add a `seed` to set your own client seed for new bets. |
 | `/transfer user amount` | Sends Robux from your wallet to another member of the server. |

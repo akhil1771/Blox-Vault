@@ -670,7 +670,7 @@ function minesGridRows({ gameId = null, revealed, mines = [], revealMines = fals
         row.addComponents(
           new ButtonBuilder()
             .setCustomId(`mines:mine:${gameId ?? 'done'}:${index}`)
-            .setLabel('Mine')
+            .setLabel('💣')
             .setStyle(ButtonStyle.Danger)
             .setDisabled(true),
         );
@@ -812,7 +812,7 @@ export function fairPanel({ clientSeed, notice = null }) {
       { label: 'Hash check', value: 'SHA-256(serverSeed) must equal the server seed hash in Confirm Bet' },
       { label: 'Bytes', value: 'Each block gives 8 numbers from its 4-byte big-endian groups · cursor starts at 0' },
       { label: 'Coinflip', value: '1 number from 0 to 1 · 0 is Heads, 1 is Tails' },
-      { label: 'Limbo', value: '1 number from 1 to 1,000,000 · result = floor(100,000,000 / number) / 100 · pays floor(stake × target × 0.95)' },
+      { label: 'Limbo', value: '1 number from 1 to 1,000,000 · result = floor(100,000,000 / number) / 100 · pays floor(stake × target × 0.90)' },
       { label: 'Dice', value: '1 number from 1 to 6' },
       { label: 'Slots', value: '3 numbers from 0 to 99 · 0-39 Cherry, 40-69 Lemon, 70-87 Bell, 88-95 Diamond, 96-99 Seven' },
       { label: 'Blackjack', value: '6-deck shoe shuffled with Fisher-Yates · the last card is drawn first' },

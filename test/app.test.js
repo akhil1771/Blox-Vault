@@ -696,7 +696,7 @@ test('game results use green for wins, red for losses, and purple for pushes', (
   assert.equal(wonMines.toJSON().accent_color, WIN_COLOR);
   assert.equal(buttonsIn(wonMines).length, 25);
   assert.ok(buttonsIn(wonMines).every((button) => button.disabled === true));
-  assert.ok(buttonsIn(wonMines).every((button) => button.label !== 'Mine'));
+  assert.ok(buttonsIn(wonMines).every((button) => button.label !== '💣'));
 
   const lostMines = minesResultPanel({
     amount: 100,
@@ -711,14 +711,14 @@ test('game results use green for wins, red for losses, and purple for pushes', (
     quote: ['You hit a mine on tile **1**.'],
   });
   assert.equal(lostMines.toJSON().accent_color, LOSS_COLOR);
-  assert.equal(buttonsIn(lostMines).filter((button) => button.label === 'Mine').length, 3);
+  assert.equal(buttonsIn(lostMines).filter((button) => button.label === '💣').length, 3);
   assert.equal(
     buttonsIn(lostMines).filter((button) => button.style === ButtonStyle.Danger).length,
     3,
   );
   assert.equal(expiredGamePanel('Mines').toJSON().accent_color, LOSS_COLOR);
 
-  for (const panel of [activeBlackjack, wonBlackjack, activeMines, wonMines, lostMines]) {
+  for (const panel of [activeBlackjack, wonBlackjack, activeMines, wonMines]) {
     assert.doesNotMatch(JSON.stringify(panel.toJSON()), EMOJI_PATTERN);
   }
 });
