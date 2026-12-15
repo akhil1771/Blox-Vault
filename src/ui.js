@@ -294,17 +294,28 @@ export function betConfirmPanel({
   room = null,
   fields = [],
   expiresAt,
+  useRoom = false,
 }) {
-  const charge = amount + (room ? 0 : roomFee);
-  const roomLine = room
-    ? { label: 'Private room', value: roomAccessLabel(room) }
-    : { label: 'Private room', value: `**${formatRobux(roomFee)}** · 10% of bet (one game)` };
+  const charge = useRoom ? amount + (room ? 0 : roomFee) : amount;
+  let roomLine;
+  if (!useRoom) {
+    roomLine = { label: 'Play area', value: '**Normal channel** · no room fee' };
+  } else if (room) {
+    roomLine = { label: 'Play area', value: `**Private room** · ${roomAccessLabel(room)}` };
+  } else {
+    roomLine = {
+      label: 'Play area',
+      value: `**Private room** · **${formatRobux(roomFee)}** · 5% of bet (one game)`,
+    };
+  }
 
   return basePanel({
     title: 'Confirm Bet',
     quote: [
       `**Game** · ${gameName}`,
-      'Review your bet. A private room opens for you to gamble in.',
+      useRoom
+        ? 'Review your bet. The game will start in your private room.'
+        : 'Review your bet. The game will start in this channel.',
     ],
     stats: [
       ...fields,
@@ -321,6 +332,12 @@ export function betConfirmPanel({
         new ButtonBuilder()
           .setCustomId(`bet:cancel:${gameId}`)
           .setLabel('Cancel')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`bet:room:${gameId}`)
+          .setLabel(useRoom ? 'Play in Channel' : 'Play in Room')
           .setStyle(ButtonStyle.Secondary),
       ),
     ],
@@ -348,12 +365,24 @@ export function gameStartedPanel({ channelId, gameName, amount, fee = 0, room = 
     `**Bet** · ${moneyCode(amount)}`,
   ];
   if (fee > 0) {
-    lines.push(`**Room fee** · ${moneyCode(fee)} · 10% of bet (one game)`);
+    lines.push(`**Play area** · **Private room** · **${formatRobux(fee)}** room fee · 5% of bet (one game)`);
+  } else if (room) {
+    lines.push(`**Play area** · **Private room** · ${roomAccessLabel(room)}`);
   } else {
-    lines.push(`**Private room** · ${roomAccessLabel(room)}`);
+    lines.push('**Play area** · **Normal channel** · no room fee');
   }
   lines.push(`**Charged** · **${formatRobux(amount + fee)}**`);
   return basePanel({ title: 'Game Started', quote: lines });
+}
+
+export function transferPanel({ senderId, recipientId, amount, balance }) {
+  return basePanel({
+    title: 'Transfer Sent',
+    quote: [
+      `<@${senderId}> sent **${formatRobux(amount)}** to <@${recipientId}>.`,
+      `**Your balance** · ${moneyCode(balance)}`,
+    ],
+  });
 }
 
 export function roomBuyPanel({ userId, notice = null }) {
@@ -363,7 +392,7 @@ export function roomBuyPanel({ userId, notice = null }) {
       ...(notice ? [notice] : []),
       'You do not own a room yet.',
       'Buy a room with time or games. Only you and the friends you add can see it.',
-      'You can also play one game without a room for 10% of the bet.',
+      'Games play in the current channel by default. Pick Play in Room in the bet confirmation to play in your private room for 5% of the bet.',
     ],
     stats: ROOM_PLANS.map((plan) => ({
       label: plan.label,

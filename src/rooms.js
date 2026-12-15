@@ -53,10 +53,10 @@ export function findRoomPlan(key) {
   return ROOM_PLANS.find((plan) => plan.key === key) ?? null;
 }
 
-// A room without an owned plan costs 10% of the bet for one game, rounded up.
+// A room without an owned plan costs 5% of the bet for one game, rounded up.
 export function roomFeeForBet(amount) {
   const value = Math.max(0, Math.trunc(Number(amount) || 0));
-  return Math.max(1, Math.ceil(value * 0.1));
+  return Math.max(1, Math.ceil((value * 5) / 100));
 }
 
 export function roomTopic({ ownerId, plan, expiresAt = 0, gamesLeft = 0 }) {

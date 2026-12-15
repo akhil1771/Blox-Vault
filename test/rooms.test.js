@@ -174,11 +174,33 @@ function createRoomsStub() {
   return rooms;
 }
 
+function makeNormalChannel() {
+  return {
+    id: '900000000000000010',
+    sent: [],
+    async send(payload) {
+      const message = {
+        payloads: [payload],
+        edits: [],
+        async edit(editPayload) {
+          message.edits.push(editPayload);
+          return message;
+        },
+      };
+      this.sent.push(message);
+      return message;
+    },
+  };
+}
+
 function makeCommandInteraction(commandName, options = {}, userOverrides = {}) {
+  const channel = makeNormalChannel();
   return {
     commandName,
     guildId: '900000000000000002',
     guild: { id: '900000000000000002' },
+    channelId: channel.id,
+    channel,
     user: {
       id: '111111111111111111',
       username: 'Test User',
@@ -193,6 +215,7 @@ function makeCommandInteraction(commandName, options = {}, userOverrides = {}) {
       getInteger: (name) => options[name],
       getString: (name) => options[name],
       getNumber: (name) => options[name],
+      getUser: (name) => options[name],
     },
     isChatInputCommand: () => true,
     isStringSelectMenu: () => false,
@@ -369,9 +392,9 @@ test('room plans, single-game fee, and room topics follow the pricing rules', ()
   assert.equal(findRoomPlan('games:5').games, 5);
   assert.equal(findRoomPlan('time:7').days, 7);
   assert.equal(findRoomPlan('missing'), null);
-  assert.equal(roomFeeForBet(100), 10);
-  assert.equal(roomFeeForBet(250), 25);
-  assert.equal(roomFeeForBet(55), 6);
+  assert.equal(roomFeeForBet(100), 5);
+  assert.equal(roomFeeForBet(250), 13);
+  assert.equal(roomFeeForBet(55), 3);
   assert.equal(roomFeeForBet(1), 1);
 
   const topic = roomTopic({
@@ -397,11 +420,11 @@ test('room manager creates private rooms, charges single-game use, and closes us
 
   const preview = await manager.preview(guild.id, owner.id, 100);
   assert.equal(preview.room, null);
-  assert.equal(preview.fee, 10);
+  assert.equal(preview.fee, 5);
 
   const singleUse = await manager.ensureRoom(guild, owner, 100);
   assert.equal(singleUse.created, true);
-  assert.equal(singleUse.fee, 10);
+  assert.equal(singleUse.fee, 5);
   assert.equal(singleUse.room.plan, 'single');
   const singleChannel = channels.get(singleUse.room.channelId);
   assert.equal(singleChannel.name, 'room-room-owner');
@@ -506,7 +529,7 @@ test('wallet shows the profile picture, name, and deposit and room buttons', asy
   assert.match(panelText(roomClick.calls[1].payload.components[0]), /Buy a Private Room/);
 });
 
-test('bet confirmation cancels without charge, rejects other users, and skips the room fee when owned', async () => {
+test('bet confirmation plays in the normal channel by default, and the room option uses a 5% room fee', async () => {
   const store = createStore(1000);
   const rooms = createRoomsStub();
   const handler = createInteractionHandler({
@@ -521,12 +544,14 @@ test('bet confirmation cancels without charge, rejects other users, and skips th
   await handler(start);
   const confirmPanel = start.calls[1].payload.components[0];
   assert.match(panelText(confirmPanel), /Confirm Bet/);
-  assert.match(panelText(confirmPanel), /\*\*Private room\*\* · \*\*R\$ 10\*\* · 10% of bet \(one game\)/);
-  assert.match(panelText(confirmPanel), /\*\*Total charge\*\* · \*\*R\$ 110\*\*/);
+  assert.match(panelText(confirmPanel), /\*\*Play area\*\* · \*\*Normal channel\*\* · no room fee/);
+  assert.match(panelText(confirmPanel), /\*\*Total charge\*\* · \*\*R\$ 100\*\*/);
   const confirmButton = buttonsIn(confirmPanel).find((button) => button.label === 'Confirm Bet');
   const cancelButton = buttonsIn(confirmPanel).find((button) => button.label === 'Cancel');
+  const roomButton = buttonsIn(confirmPanel).find((button) => button.label === 'Play in Room');
   assert.ok(confirmButton);
   assert.ok(cancelButton);
+  assert.ok(roomButton);
 
   const intruder = makeComponentInteraction(confirmButton.custom_id, '222222222222222222');
   await handler(intruder);
@@ -542,6 +567,54 @@ test('bet confirmation cancels without charge, rejects other users, and skips th
   assert.equal(store.state.wallet.balance, 1000);
   assert.equal(rooms.channel.sent.length, 0);
 
+  const channelStart = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
+  await handler(channelStart);
+  const channelConfirmButton = buttonsIn(channelStart.calls[1].payload.components[0]).find(
+    (button) => button.label === 'Confirm Bet',
+  );
+  const channelConfirm = makeComponentInteraction(
+    channelConfirmButton.custom_id,
+    '111111111111111111',
+  );
+  channelConfirm.channel = channelStart.channel;
+  await handler(channelConfirm);
+  assert.equal(rooms.channel.sent.length, 0);
+  assert.deepEqual(rooms.state.completed, []);
+  assert.equal(channelStart.channel.sent.length, 1);
+  assert.equal(channelStart.channel.sent[0].edits.length, 3);
+  assert.match(panelText(channelConfirm.calls[1].payload.components[0]), /Game Started/);
+  assert.match(panelText(channelConfirm.calls[1].payload.components[0]), /Normal channel/);
+  assert.ok(store.state.wallet.balance === 900 || store.state.wallet.balance === 1100);
+
+  store.state.wallet.balance = 1000;
+  const roomStart = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
+  await handler(roomStart);
+  const roomPanel = roomStart.calls[1].payload.components[0];
+  const roomToggle = makeComponentInteraction(
+    buttonsIn(roomPanel).find((button) => button.label === 'Play in Room').custom_id,
+    '111111111111111111',
+  );
+  await handler(roomToggle);
+  assert.equal(roomToggle.calls[0].method, 'deferUpdate');
+  const toggled = roomToggle.calls[1].payload.components[0];
+  assert.match(
+    panelText(toggled),
+    /\*\*Play area\*\* · \*\*Private room\*\* · \*\*R\$ 5\*\* · 5% of bet \(one game\)/,
+  );
+  assert.match(panelText(toggled), /\*\*Total charge\*\* · \*\*R\$ 105\*\*/);
+  assert.ok(buttonsIn(toggled).find((button) => button.label === 'Play in Channel'));
+  const roomConfirm = makeComponentInteraction(
+    buttonsIn(toggled).find((button) => button.label === 'Confirm Bet').custom_id,
+    '111111111111111111',
+  );
+  roomConfirm.channel = roomStart.channel;
+  await handler(roomConfirm);
+  assert.equal(rooms.channel.sent.length, 1);
+  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
+  assert.ok(store.state.wallet.balance === 895 || store.state.wallet.balance === 1095);
+  assert.match(panelText(roomConfirm.calls[1].payload.components[0]), /5% of bet/);
+
+  store.state.wallet.balance = 1000;
   rooms.state.owned = {
     channelId: rooms.channel.id,
     guildId: '900000000000000002',
@@ -554,20 +627,114 @@ test('bet confirmation cancels without charge, rejects other users, and skips th
   const ownedStart = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
   await handler(ownedStart);
   const ownedPanel = ownedStart.calls[1].payload.components[0];
-  assert.match(panelText(ownedPanel), /Included · \*\*2\*\* games left/);
-  assert.match(panelText(ownedPanel), /\*\*Total charge\*\* · \*\*R\$ 100\*\*/);
-  const ownedConfirmButton = buttonsIn(ownedPanel).find(
+  assert.match(panelText(ownedPanel), /Normal channel/);
+  const ownedToggle = makeComponentInteraction(
+    buttonsIn(ownedPanel).find((button) => button.label === 'Play in Room').custom_id,
+    '111111111111111111',
+  );
+  await handler(ownedToggle);
+  const ownedToggled = ownedToggle.calls[1].payload.components[0];
+  assert.match(panelText(ownedToggled), /Included · \*\*2\*\* games left/);
+  assert.match(panelText(ownedToggled), /\*\*Total charge\*\* · \*\*R\$ 100\*\*/);
+  const ownedConfirmButton = buttonsIn(ownedToggled).find(
     (button) => button.label === 'Confirm Bet',
   );
   const ownedConfirm = makeComponentInteraction(
     ownedConfirmButton.custom_id,
     '111111111111111111',
   );
+  ownedConfirm.channel = ownedStart.channel;
   await handler(ownedConfirm);
   assert.equal(rooms.state.owned.gamesLeft, 1);
-  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
+  assert.deepEqual(rooms.state.completed, [rooms.channel.id, rooms.channel.id]);
   assert.ok(store.state.wallet.balance === 900 || store.state.wallet.balance === 1100);
   assert.match(panelText(ownedConfirm.calls[1].payload.components[0]), /Game Started/);
+});
+
+test('transfer sends Robux between members and rejects invalid transfers', async () => {
+  const wallets = new Map();
+  const get = (id) =>
+    wallets.get(id) ?? {
+      balance: 1000,
+      totalWagered: 0,
+      totalWon: 0,
+      netProfit: 0,
+      gamesPlayed: 0,
+      wins: 0,
+    };
+  const store = {
+    async getWallet(guildId, userId) {
+      return { ...get(userId) };
+    },
+    async updateWallet(guildId, userId, mutate) {
+      const copy = { ...get(userId) };
+      const result = mutate(copy);
+      wallets.set(userId, copy);
+      return { wallet: { ...copy }, result };
+    },
+  };
+  const senderId = '111111111111111111';
+  const friendId = '222222222222222222';
+  const guild = {
+    id: '900000000000000002',
+    members: { fetch: async (id) => (id === friendId ? { id } : null) },
+  };
+  const handler = createInteractionHandler({
+    store,
+    tickets: {},
+    rooms: createRoomsStub(),
+    config: { staffRoleId: null, animationDelayMs: 0 },
+    logger: silentLogger,
+  });
+
+  const start = makeCommandInteraction('transfer', {
+    user: { id: friendId, bot: false },
+    amount: 250,
+  });
+  start.guild = guild;
+  await handler(start);
+  assert.deepEqual(start.calls[0], { method: 'deferReply', payload: {} });
+  assert.match(panelText(start.calls[1].payload.components[0]), /Transfer Sent/);
+  assert.match(panelText(start.calls[1].payload.components[0]), /R\$ 250/);
+  assert.equal(get(senderId).balance, 750);
+  assert.equal(get(friendId).balance, 1250);
+  assert.equal(get(senderId).netProfit, 0);
+
+  const tooMuch = makeCommandInteraction('transfer', {
+    user: { id: friendId, bot: false },
+    amount: 5000,
+  });
+  tooMuch.guild = guild;
+  await handler(tooMuch);
+  assert.match(panelText(tooMuch.calls[1].payload.components[0]), /Not Enough Robux/);
+  assert.equal(get(senderId).balance, 750);
+
+  const self = makeCommandInteraction('transfer', {
+    user: { id: senderId, bot: false },
+    amount: 10,
+  });
+  self.guild = guild;
+  await handler(self);
+  assert.match(
+    panelText(self.calls[1].payload.components[0]),
+    /cannot transfer Robux to yourself/,
+  );
+
+  const bot = makeCommandInteraction('transfer', {
+    user: { id: '999999999999999999', bot: true },
+    amount: 10,
+  });
+  bot.guild = guild;
+  await handler(bot);
+  assert.match(panelText(bot.calls[1].payload.components[0]), /cannot transfer Robux to a bot/);
+
+  const outsider = makeCommandInteraction('transfer', {
+    user: { id: '333333333333333333', bot: false },
+    amount: 10,
+  });
+  outsider.guild = guild;
+  await handler(outsider);
+  assert.match(panelText(outsider.calls[1].payload.components[0]), /Member Not Found/);
 });
 
 test('a room can be bought and managed with add, remove, and close dropdowns', async () => {
@@ -713,12 +880,12 @@ test('new wallet, bet, and room panels are purple Components V2 cards with no em
       ownerId,
       gameName: 'Coinflip',
       amount: 100,
-      roomFee: 10,
+      roomFee: 5,
       expiresAt: 1_800_000_000_000,
     }),
     betCancelPanel(),
     betExpiredPanel(),
-    gameStartedPanel({ channelId: room.channelId, gameName: 'Coinflip', amount: 100, fee: 10 }),
+    gameStartedPanel({ channelId: room.channelId, gameName: 'Coinflip', amount: 100, fee: 5 }),
     roomBuyPanel({ userId: ownerId }),
     roomManagePanel({ room, ownerId }),
     roomAddMemberPanel({ room, ownerId }),

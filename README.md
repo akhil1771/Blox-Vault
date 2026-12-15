@@ -10,6 +10,7 @@ A Discord gambling and Robux wallet bot. It has eight slash games, animated resu
 | `/account` | Shows your account dashboard: available balance, active coin, pending withdrawals, overall profit and loss, bets, win rate, and your private room. It also has **Wallet**, **Deposit**, and **My Room** buttons. Everyone in the channel can see the reply. |
 | `/deposit` | Opens a private ticket channel for you. You pick a Robux amount from the menu and the bot replies that deposits are coming soon. |
 | `/room` | Opens your private room panel. If you do not own a room, it shows room plans to buy. If you own a room, it shows **Add Member**, **Remove Member**, and **Close Room** in a dropdown. |
+| `/transfer user amount` | Sends Robux from your wallet to another member of the server. |
 | `/coinflip amount choice` | Flip a coin. Pick `heads` or `tails`. A win pays 2x. |
 | `/limbo amount [target]` | Pick a target from `1.01x` to `100x` (default `2x`). A win pays your bet x target. |
 | `/dice amount guess` | Guess a roll from 1 to 6. An exact match pays 6x. |
@@ -21,9 +22,11 @@ Payouts include your stake. All amounts are whole Robux.
 
 ## Bet confirmation and private rooms
 
-- Every game command first shows a **Confirm Bet** panel. It shows the bet, the room cost, and the total charge. Only the player who ran the command can press **Confirm Bet** or **Cancel**.
-- After you confirm, the bot opens a private room channel (or uses your owned room) and posts the game there. Your friends in the room can watch and chat, but only you can play the game buttons.
-- If you do not own a room, a one-game room costs 10% of the bet (rounded up). The room is removed after that game finishes.
+- Every game command first shows a **Confirm Bet** panel. It shows the bet, where the game will play, and the total charge. Only the player who ran the command can press **Confirm Bet**, **Cancel**, or **Play in Room**.
+- By default, the game plays in the normal channel where you ran the command. No room fee is charged.
+- Press **Play in Room** in the confirmation to play in your private room instead. The button changes to **Play in Channel** if you want to switch back.
+- When you pick the room option, the bot opens a private room channel (or uses your owned room) and posts the game there. Your friends in the room can watch and chat, but only you can play the game buttons.
+- If you do not own a room, a one-game room costs 5% of the bet (rounded up). The room is removed after that game finishes.
 - You can buy a room with `/room` or the wallet **My Room** button. Plans:
   - 5 Games · R$ 25
   - 25 Games · R$ 75

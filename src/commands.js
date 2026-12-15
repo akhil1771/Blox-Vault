@@ -28,6 +28,24 @@ export const commandData = [
     .setDescription('Buy, manage, or close your private gambling room.'),
 
   new SlashCommandBuilder()
+    .setName('transfer')
+    .setDescription('Send Robux to another server member.')
+    .addUserOption((option) =>
+      option
+        .setName('user')
+        .setDescription('Member who receives the Robux')
+        .setRequired(true),
+    )
+    .addIntegerOption((option) =>
+      option
+        .setName('amount')
+        .setDescription('Robux to send')
+        .setRequired(true)
+        .setMinValue(1)
+        .setMaxValue(MAX_BET),
+    ),
+
+  new SlashCommandBuilder()
     .setName('coinflip')
     .setDescription('Bet Robux on a coin flip. A win pays 2x.')
     .addIntegerOption(amountOption)

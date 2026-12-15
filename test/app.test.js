@@ -92,10 +92,28 @@ function buttonsIn(panel) {
 const card = (rank, suit) => ({ rank, suit });
 
 function makeCommandInteraction(commandName, options = {}) {
+  const channel = {
+    id: '900000000000000011',
+    sent: [],
+    async send(payload) {
+      const message = {
+        payloads: [payload],
+        edits: [],
+        async edit(editPayload) {
+          message.edits.push(editPayload);
+          return message;
+        },
+      };
+      this.sent.push(message);
+      return message;
+    },
+  };
   return {
     commandName,
     guildId: '900000000000000002',
     guild: { id: '900000000000000002' },
+    channelId: channel.id,
+    channel,
     user: { id: '111111111111111111' },
     deferred: false,
     replied: false,
@@ -104,6 +122,7 @@ function makeCommandInteraction(commandName, options = {}) {
       getInteger: (name) => options[name],
       getString: (name) => options[name],
       getNumber: (name) => options[name],
+      getUser: (name) => options[name],
     },
     isChatInputCommand: () => true,
     isStringSelectMenu: () => false,
@@ -162,6 +181,7 @@ test('all requested slash commands are registered', () => {
     'account',
     'deposit',
     'room',
+    'transfer',
     'coinflip',
     'limbo',
     'dice',
@@ -187,6 +207,14 @@ test('all requested slash commands are registered', () => {
   assert.equal(mineOption.min_value, 1);
   assert.equal(mineOption.max_value, 24);
   assert.notEqual(mineOption.required, true);
+
+  const transfer = commandData.find((command) => command.name === 'transfer');
+  assert.deepEqual(
+    transfer.options.map((option) => option.name),
+    ['user', 'amount'],
+  );
+  assert.equal(transfer.options.find((option) => option.name === 'user').required, true);
+  assert.equal(transfer.options.find((option) => option.name === 'amount').min_value, 1);
 
   const coinflip = commandData.find((command) => command.name === 'coinflip');
   assert.deepEqual(
@@ -492,13 +520,14 @@ test('deferred replies show confirmation, animation frames, and the final colore
   const gameConfirm = gameInteraction.calls[1].payload.components[0];
   assert.equal(gameInteraction.calls[1].payload.flags, MessageFlags.IsComponentsV2);
   assert.match(panelText(gameConfirm), /Confirm Bet/);
-  assert.match(panelText(gameConfirm), /Private room/);
-  assert.match(panelText(gameConfirm), /R\$ 110/);
+  assert.match(panelText(gameConfirm), /Normal channel/);
+  assert.match(panelText(gameConfirm), /R\$ 100/);
   assert.equal(state.wallet.balance, 1000);
   const confirmButton = buttonsIn(gameConfirm).find((button) => button.label === 'Confirm Bet');
   assert.ok(confirmButton);
 
   const confirmInteraction = makeButtonInteraction(confirmButton.custom_id);
+  confirmInteraction.channel = gameInteraction.channel;
   await handler(confirmInteraction);
   assert.deepEqual(confirmInteraction.calls[0], { method: 'deferUpdate', payload: {} });
   assert.equal(confirmInteraction.calls[1].method, 'editReply');
@@ -506,19 +535,20 @@ test('deferred replies show confirmation, animation frames, and the final colore
     panelText(confirmInteraction.calls[1].payload.components[0]),
     /Game Started/,
   );
-  const roomMessages = rooms.channel.sent;
-  assert.equal(roomMessages.length, 1);
-  assert.equal(roomMessages[0].payloads[0].flags, MessageFlags.IsComponentsV2);
-  assert.equal(roomMessages[0].edits.length, 3);
-  assert.match(panelText(roomMessages[0].payloads[0].components[0]), /Flipping/);
+  assert.equal(rooms.channel.sent.length, 0);
+  assert.deepEqual(rooms.state.completed, []);
+  const channelMessages = gameInteraction.channel.sent;
+  assert.equal(channelMessages.length, 1);
+  assert.equal(channelMessages[0].payloads[0].flags, MessageFlags.IsComponentsV2);
+  assert.equal(channelMessages[0].edits.length, 3);
+  assert.match(panelText(channelMessages[0].payloads[0].components[0]), /Flipping/);
   assert.ok(
     [WIN_COLOR, LOSS_COLOR].includes(
-      roomMessages[0].edits[2].components[0].toJSON().accent_color,
+      channelMessages[0].edits[2].components[0].toJSON().accent_color,
     ),
   );
-  assert.match(panelText(roomMessages[0].edits[2].components[0]), /Outcome/);
-  assert.ok(state.wallet.balance === 890 || state.wallet.balance === 1090);
-  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
+  assert.match(panelText(channelMessages[0].edits[2].components[0]), /Outcome/);
+  assert.ok(state.wallet.balance === 900 || state.wallet.balance === 1100);
 
   rooms = makeRoomsStub();
   const limboHandler = createInteractionHandler({
@@ -545,8 +575,9 @@ test('deferred replies show confirmation, animation frames, and the final colore
     (button) => button.label === 'Confirm Bet',
   );
   const limboConfirm = makeButtonInteraction(limboConfirmButton.custom_id);
+  limboConfirm.channel = limboInteraction.channel;
   await limboHandler(limboConfirm);
-  const limboMessages = rooms.channel.sent;
+  const limboMessages = limboInteraction.channel.sent;
   assert.equal(limboMessages.length, 1);
   assert.equal(limboMessages[0].edits.length, 3);
   assert.match(panelText(limboMessages[0].payloads[0].components[0]), /Rolling/);

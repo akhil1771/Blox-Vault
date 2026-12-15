@@ -26,6 +26,7 @@ import {
   roomRemoveMemberPanel,
   ticketClosedPanel,
   ticketPrivatePanel,
+  transferPanel,
   walletPanel,
 } from './ui.js';
 import {
@@ -507,18 +508,13 @@ export function createInteractionHandler({
   async function startBetConfirmation(interaction, { game, label, amount, params = {}, fields = [] }) {
     await interaction.deferReply();
     const preview = await roomPreview(interaction.guildId, interaction.user.id, amount);
-    const charge = amount + preview.fee;
     const wallet = await store.getWallet(interaction.guildId, interaction.user.id);
-    if (wallet.balance < charge) {
-      const breakdown =
-        preview.fee > 0
-          ? ` (${formatRobux(amount)} bet + ${formatRobux(preview.fee)} room)`
-          : '';
+    if (wallet.balance < amount) {
       await editPanel(
         interaction,
         errorPanel(
           'Not Enough Robux',
-          `This bet needs **${formatRobux(charge)}**${breakdown}, but your wallet has ` +
+          `This bet needs **${formatRobux(amount)}**, but your wallet has ` +
             `**${formatRobux(wallet.balance)}**.\n\nCheck your balance with \`/wallet\`.`,
         ),
       );
@@ -535,6 +531,8 @@ export function createInteractionHandler({
       guildId: interaction.guildId,
       amount,
       params,
+      fields,
+      useRoom: false,
       expiresAt: Date.now() + BET_CONFIRM_TTL_MS,
       settling: false,
     };
@@ -550,6 +548,25 @@ export function createInteractionHandler({
         room: preview.room,
         fields,
         expiresAt: pending.expiresAt,
+        useRoom: false,
+      }),
+    );
+  }
+
+  async function renderBetConfirmation(interaction, pending) {
+    const preview = await roomPreview(pending.guildId, pending.userId, pending.amount);
+    await editPanel(
+      interaction,
+      betConfirmPanel({
+        gameId: pending.gameId,
+        ownerId: pending.userId,
+        gameName: pending.label,
+        amount: pending.amount,
+        roomFee: preview.fee,
+        room: preview.room,
+        fields: pending.fields ?? [],
+        expiresAt: pending.expiresAt,
+        useRoom: pending.useRoom,
       }),
     );
   }
@@ -624,14 +641,14 @@ export function createInteractionHandler({
       state,
       expiresAt: Date.now() + GAME_TTL_MS,
       settling: false,
-      roomId: roomUse.room.channelId,
+      roomId: roomUse?.room.channelId ?? null,
     };
     const startedPanel = gameStartedPanel({
-      channelId: session.roomId,
+      channelId: channel.id,
       gameName: pending.label,
       amount: pending.amount,
       fee,
-      room: roomUse.room,
+      room: roomUse?.room ?? null,
     });
 
     if (state.phase === 'done') {
@@ -703,7 +720,7 @@ export function createInteractionHandler({
       revealed: [],
       expiresAt: Date.now() + GAME_TTL_MS,
       settling: false,
-      roomId: roomUse.room.channelId,
+      roomId: roomUse?.room.channelId ?? null,
     };
     pruneExpiredSessions(minesGames, Date.now());
     minesGames.set(session.gameId, session);
@@ -711,49 +728,79 @@ export function createInteractionHandler({
     await editPanel(
       interaction,
       gameStartedPanel({
-        channelId: session.roomId,
+        channelId: channel.id,
         gameName: pending.label,
         amount: pending.amount,
         fee,
-        room: roomUse.room,
+        room: roomUse?.room ?? null,
       }),
     );
   }
 
   async function executeConfirmedBet(interaction, pending) {
     const { amount, guildId, userId, gameId } = pending;
-    const preview = await roomPreview(guildId, userId, amount);
-    const walletBefore = await store.getWallet(guildId, userId);
-    const needed = amount + preview.fee;
-    if (walletBefore.balance < needed) {
-      pendingBets.delete(gameId);
-      await editInsufficient(interaction, needed, walletBefore.balance);
-      return;
-    }
+    const useRoom = Boolean(pending.useRoom);
+    let roomUse = null;
+    let fee = 0;
+    let channel = interaction.channel;
 
-    const roomUse = preview.room
-      ? { room: preview.room, created: false, fee: 0 }
-      : await rooms.ensureRoom(interaction.guild, interaction.user, amount);
-    const fee = roomUse.fee;
-    const charge = amount + fee;
-
-    const channel = await rooms.getChannel(roomUse.room);
-    if (!channel) {
-      if (roomUse.created) {
-        await rooms.closeRoom(roomUse.room, 'Room channel missing', 0);
+    if (useRoom) {
+      if (!rooms) {
+        pendingBets.delete(gameId);
+        await editPanel(
+          interaction,
+          errorPanel('Room Unavailable', 'Private rooms are not available right now.'),
+        );
+        return;
       }
-      pendingBets.delete(gameId);
-      await editPanel(
-        interaction,
-        errorPanel('Room Unavailable', 'The private room could not be opened. No Robux was charged.'),
-      );
-      return;
+      const preview = await roomPreview(guildId, userId, amount);
+      const walletBefore = await store.getWallet(guildId, userId);
+      const needed = amount + preview.fee;
+      if (walletBefore.balance < needed) {
+        pendingBets.delete(gameId);
+        await editInsufficient(interaction, needed, walletBefore.balance);
+        return;
+      }
+
+      roomUse = preview.room
+        ? { room: preview.room, created: false, fee: 0 }
+        : await rooms.ensureRoom(interaction.guild, interaction.user, amount);
+      fee = roomUse.fee;
+      channel = await rooms.getChannel(roomUse.room);
+      if (!channel) {
+        if (roomUse.created) {
+          await rooms.closeRoom(roomUse.room, 'Room channel missing', 0);
+        }
+        pendingBets.delete(gameId);
+        await editPanel(
+          interaction,
+          errorPanel('Room Unavailable', 'The private room could not be opened. No Robux was charged.'),
+        );
+        return;
+      }
+    } else {
+      const walletBefore = await store.getWallet(guildId, userId);
+      if (walletBefore.balance < amount) {
+        pendingBets.delete(gameId);
+        await editInsufficient(interaction, amount, walletBefore.balance);
+        return;
+      }
+      if (!channel || typeof channel.send !== 'function') {
+        pendingBets.delete(gameId);
+        await editPanel(
+          interaction,
+          errorPanel('Channel Unavailable', 'The game channel could not be found. No Robux was charged.'),
+        );
+        return;
+      }
     }
+
+    const charge = amount + fee;
 
     if (pending.game === 'blackjack' || pending.game === 'mines') {
       const { wallet, result } = await debitStake(guildId, userId, amount, fee);
       if (result.insufficient) {
-        if (roomUse.created) {
+        if (roomUse?.created) {
           await rooms.closeRoom(roomUse.room, 'Not enough Robux', 0);
         }
         pendingBets.delete(gameId);
@@ -789,7 +836,7 @@ export function createInteractionHandler({
     });
 
     if (result.insufficient) {
-      if (roomUse.created) {
+      if (roomUse?.created) {
         await rooms.closeRoom(roomUse.room, 'Not enough Robux', 0);
       }
       pendingBets.delete(gameId);
@@ -801,16 +848,18 @@ export function createInteractionHandler({
     await editPanel(
       interaction,
       gameStartedPanel({
-        channelId: roomUse.room.channelId,
+        channelId: channel.id,
         gameName: pending.label,
         amount,
         fee,
-        room: roomUse.room,
+        room: roomUse?.room ?? null,
       }),
     );
     const presentation = instantGamePresentation(pending, result, wallet.balance);
     await postInstantGame(channel, presentation);
-    await rooms.completeGame(roomUse.room.channelId);
+    if (roomUse) {
+      await rooms.completeGame(roomUse.room.channelId);
+    }
   }
 
   async function handleBetButton(interaction) {
@@ -840,6 +889,36 @@ export function createInteractionHandler({
       pendingBets.delete(gameId);
       await interaction.deferUpdate();
       await editPanel(interaction, betCancelPanel());
+      return;
+    }
+    if (action === 'room') {
+      if (pending.settling) {
+        await replyEphemeral(
+          interaction,
+          errorPanel('Bet In Progress', 'This bet is already starting. Please wait a moment.'),
+        );
+        return;
+      }
+      const nextUseRoom = !pending.useRoom;
+      if (nextUseRoom) {
+        const preview = await roomPreview(pending.guildId, pending.userId, pending.amount);
+        const needed = pending.amount + (preview.room ? 0 : preview.fee);
+        const wallet = await store.getWallet(pending.guildId, pending.userId);
+        if (wallet.balance < needed) {
+          await replyEphemeral(
+            interaction,
+            errorPanel(
+              'Not Enough Robux',
+              `A private room for this bet needs **${formatRobux(needed)}**, but your wallet has ` +
+                `**${formatRobux(wallet.balance)}**.\n\nTurn the room off to play in this channel, or check your balance with \`/wallet\`.`,
+            ),
+          );
+          return;
+        }
+      }
+      pending.useRoom = nextUseRoom;
+      await interaction.deferUpdate();
+      await renderBetConfirmation(interaction, pending);
       return;
     }
     if (action !== 'confirm') {
@@ -1426,6 +1505,83 @@ export function createInteractionHandler({
     await showRoomHome(interaction, interaction.user);
   }
 
+  async function handleTransfer(interaction) {
+    await interaction.deferReply();
+    const amount = interaction.options.getInteger('amount', true);
+    const target = interaction.options.getUser('user', true);
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_BET) {
+      await editPanel(interaction, errorPanel('Invalid Amount', 'Choose a valid Robux amount.'));
+      return;
+    }
+    const selfId = interaction.user.id;
+    const botId = interaction.client?.user?.id ?? config?.clientId;
+    if (target.id === selfId) {
+      await editPanel(
+        interaction,
+        errorPanel('Invalid Transfer', 'You cannot transfer Robux to yourself.'),
+      );
+      return;
+    }
+    if (target.bot || target.id === botId) {
+      await editPanel(
+        interaction,
+        errorPanel('Invalid Transfer', 'You cannot transfer Robux to a bot.'),
+      );
+      return;
+    }
+    const member = await interaction.guild.members.fetch(target.id).catch(() => null);
+    if (!member) {
+      await editPanel(
+        interaction,
+        errorPanel(
+          'Member Not Found',
+          'You can only transfer Robux to a member of this server.',
+        ),
+      );
+      return;
+    }
+
+    const { wallet, result } = await store.updateWallet(interaction.guildId, selfId, (wallet) => {
+      if (wallet.balance < amount) {
+        return { insufficient: true };
+      }
+      wallet.balance -= amount;
+      return { insufficient: false };
+    });
+    if (result.insufficient) {
+      await editPanel(
+        interaction,
+        errorPanel(
+          'Not Enough Robux',
+          `You cannot send **${formatRobux(amount)}** because your wallet has only ` +
+            `**${formatRobux(wallet.balance)}**.`,
+        ),
+      );
+      return;
+    }
+
+    try {
+      await store.updateWallet(interaction.guildId, target.id, (wallet) => {
+        wallet.balance += amount;
+      });
+    } catch (error) {
+      await store.updateWallet(interaction.guildId, selfId, (wallet) => {
+        wallet.balance += amount;
+      });
+      throw error;
+    }
+
+    await editPanel(
+      interaction,
+      transferPanel({
+        senderId: selfId,
+        recipientId: target.id,
+        amount,
+        balance: wallet.balance,
+      }),
+    );
+  }
+
   async function handleChatInputCommand(interaction) {
     if (!interaction.guildId || !interaction.guild) {
       await replyEphemeral(interaction, errorPanel('Server Only', 'Use this command inside a server.'));
@@ -1444,6 +1600,9 @@ export function createInteractionHandler({
         break;
       case 'room':
         await handleRoom(interaction);
+        break;
+      case 'transfer':
+        await handleTransfer(interaction);
         break;
       case 'coinflip':
         await handleCoinflip(interaction);
