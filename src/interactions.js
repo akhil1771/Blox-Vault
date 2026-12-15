@@ -1753,6 +1753,15 @@ export function createInteractionHandler({
     );
   }
 
+  async function handleFairButton(interaction) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const wallet = await store.getWallet(interaction.guildId, interaction.user.id);
+    await interaction.editReply({
+      components: [fairPanel({ clientSeed: normalizeClientSeed(wallet.clientSeed) })],
+      flags: V2_EPHEMERAL_FLAGS,
+    });
+  }
+
   async function handleChatInputCommand(interaction) {
     if (!interaction.guildId || !interaction.guild) {
       await replyEphemeral(interaction, errorPanel('Server Only', 'Use this command inside a server.'));
@@ -1819,6 +1828,8 @@ export function createInteractionHandler({
         await handleBlackjackButton(interaction);
       } else if (interaction.isButton() && interaction.customId.startsWith('mines:')) {
         await handleMinesButton(interaction);
+      } else if (interaction.isButton() && interaction.customId === 'fair:show') {
+        await handleFairButton(interaction);
       } else if (interaction.isButton() && interaction.customId.startsWith('bet:')) {
         await handleBetButton(interaction);
       } else if (interaction.isButton() && interaction.customId === 'wallet:deposit') {

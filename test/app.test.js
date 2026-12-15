@@ -649,7 +649,8 @@ test('game results use green for wins, red for losses, and purple for pushes', (
     quote: ['You win. The dealer busted.'],
   });
   assert.equal(wonBlackjack.toJSON().accent_color, WIN_COLOR);
-  assert.equal(buttonsIn(wonBlackjack).length, 0);
+  assert.equal(buttonsIn(wonBlackjack).length, 1);
+  assert.equal(buttonsIn(wonBlackjack)[0].label, 'Provably Fair');
   assert.match(panelText(wonBlackjack), /9 of Clubs \+ 8 of Diamonds/);
   assert.equal(
     blackjack({ outcome: 'loss', payout: 0, balance: 900 }).toJSON().accent_color,
@@ -694,9 +695,15 @@ test('game results use green for wins, red for losses, and purple for pushes', (
     quote: ['You cashed out.'],
   });
   assert.equal(wonMines.toJSON().accent_color, WIN_COLOR);
-  assert.equal(buttonsIn(wonMines).length, 25);
-  assert.ok(buttonsIn(wonMines).every((button) => button.disabled === true));
+  assert.equal(buttonsIn(wonMines).length, 26);
+  assert.ok(
+    buttonsIn(wonMines)
+      .filter((button) => button.custom_id !== 'fair:show')
+      .every((button) => button.disabled === true),
+  );
   assert.ok(buttonsIn(wonMines).every((button) => button.label !== '💣'));
+  assert.ok(buttonsIn(wonMines).some((button) => button.label === 'Provably Fair'));
+
 
   const lostMines = minesResultPanel({
     amount: 100,

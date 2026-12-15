@@ -142,6 +142,14 @@ export function expiredGamePanel(gameName = 'This game', fairness = null) {
     title: 'Game Expired',
     quote: lines,
     accentColor: LOSS_COLOR,
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('fair:show')
+          .setLabel('Provably Fair')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
   });
 }
 
@@ -578,6 +586,14 @@ export function gameResultPanel({
       { label: 'New balance', value: `**${formatRobux(balance)}**` },
       ...fairnessStats(fairness),
     ],
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('fair:show')
+          .setLabel('Provably Fair')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
   });
 }
 
@@ -628,6 +644,15 @@ export function blackjackPanel({
         new ButtonBuilder()
           .setCustomId(`blackjack:stand:${gameId}`)
           .setLabel('Stand')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    );
+  } else {
+    actionRows.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('fair:show')
+          .setLabel('Provably Fair')
           .setStyle(ButtonStyle.Secondary),
       ),
     );
@@ -793,7 +818,15 @@ export function minesResultPanel({
     title: 'Mines',
     quote,
     stats,
-    actionRows: gridRows,
+    actionRows: [
+      ...gridRows,
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('fair:show')
+          .setLabel('Provably Fair')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
     accentColor: outcomeColor(outcome),
   });
 }

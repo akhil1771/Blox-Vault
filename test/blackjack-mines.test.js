@@ -288,7 +288,7 @@ test('blackjack locks buttons to the owner, busts on hit, and shows a red loss',
   assert.equal(finalPanel.toJSON().accent_color, LOSS_COLOR);
   assert.match(panelText(finalPanel), /busted with \*\*25\*\*/);
   assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Loss/);
-  assert.equal(buttonsIn(finalPanel).length, 0);
+  assert.equal(buttonsIn(finalPanel).length, 1);
   assert.equal(store.state.wallet.balance, 895);
   assert.equal(store.state.wallet.wins, 0);
   assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
@@ -366,7 +366,7 @@ test('blackjack stand pays a win and natural blackjack pays 3:2', async () => {
   assert.equal(naturalPanel.toJSON().accent_color, WIN_COLOR);
   assert.match(panelText(naturalPanel), /pay 3:2/);
   assert.match(panelText(naturalPanel), /R\$ 243/);
-  assert.equal(buttonsIn(naturalPanel).length, 0);
+  assert.equal(buttonsIn(naturalPanel).length, 1);
   assert.equal(naturalStore.state.wallet.balance, 1138);
   assert.equal(naturalStore.state.wallet.gamesPlayed, 1);
   assert.equal(naturalStore.state.wallet.wins, 1);
@@ -454,8 +454,12 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Win · \*\*\+R\$ 24\*\* profit/);
   assert.match(panelText(finalPanel), /\*\*Payout\*\* · `R\$ 124`/);
   assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 1,019\*\*/);
-  assert.equal(buttonsIn(finalPanel).length, 25);
-  assert.ok(buttonsIn(finalPanel).every((button) => button.disabled === true));
+  assert.equal(buttonsIn(finalPanel).length, 26);
+  assert.ok(
+    buttonsIn(finalPanel)
+      .filter((button) => button.custom_id !== 'fair:show')
+      .every((button) => button.disabled === true),
+  );
   assert.ok(buttonsIn(finalPanel).every((button) => button.label !== '💣'));
   assert.equal(store.state.wallet.balance, 1019);
   assert.equal(store.state.wallet.gamesPlayed, 1);
@@ -497,8 +501,12 @@ test('mines shows mines in red and a red loss when a tile is a mine', async () =
   assert.match(panelText(finalPanel), /\*\*Payout\*\* · `R\$ 0`/);
   assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 895\*\*/);
   const finalButtons = buttonsIn(finalPanel);
-  assert.equal(finalButtons.length, 25);
-  assert.ok(finalButtons.every((button) => button.disabled === true));
+  assert.equal(finalButtons.length, 26);
+  assert.ok(
+    finalButtons
+      .filter((button) => button.custom_id !== 'fair:show')
+      .every((button) => button.disabled === true),
+  );
   assert.equal(finalButtons.filter((button) => button.label === '💣').length, 3);
   assert.equal(finalButtons.filter((button) => button.style === ButtonStyle.Danger).length, 3);
   assert.equal(store.state.wallet.balance, 895);
