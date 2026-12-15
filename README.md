@@ -6,7 +6,7 @@ A Discord gambling and Robux wallet bot. It has slash commands, purple embeds, p
 
 | Command | What it does |
 | --- | --- |
-| `/wallet` | Shows your private wallet: balance, games played, wins, win rate, total wagered, and total winnings. |
+| `/wallet` | Shows your wallet: balance, games played, wins, win rate, total wagered, and total winnings. Everyone in the channel can see the reply. |
 | `/deposit` | Opens a private ticket channel for you. You pick a Robux amount from the menu and the bot replies that deposits are coming soon. |
 | `/coinflip amount choice` | Flip a coin. Pick `heads` or `tails`. A win pays 2x. |
 | `/limbo amount [target]` | Pick a target from `1.01x` to `100x` (default `2x`). A win pays your bet x target. |

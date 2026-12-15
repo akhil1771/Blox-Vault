@@ -141,7 +141,7 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
   }
 
   async function handleWallet(interaction) {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    await interaction.deferReply();
     const wallet = await store.getWallet(interaction.guildId, interaction.user.id);
     await interaction.editReply({ embeds: [walletEmbed(wallet)] });
   }
