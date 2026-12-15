@@ -20,6 +20,19 @@ CREATE TABLE IF NOT EXISTS wallets (
   PRIMARY KEY (guild_id, user_id)
 )`;
 
+const CREATE_GAMES_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS games (
+  game_id TEXT PRIMARY KEY,
+  game_type TEXT NOT NULL,
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  state JSONB NOT NULL,
+  expires_at BIGINT NOT NULL,
+  room_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)`;
+
 const MIGRATE_SQL = `
 ALTER TABLE wallets ADD COLUMN IF NOT EXISTS net_profit BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE wallets ADD COLUMN IF NOT EXISTS client_seed TEXT NOT NULL DEFAULT ''`;
@@ -72,6 +85,7 @@ export class WalletStore {
   #config;
   #pool = null;
   #json = null;
+  #games = {};
   #queue = Promise.resolve();
   #ready = false;
 
@@ -102,6 +116,7 @@ export class WalletStore {
       });
       await this.#pool.query(CREATE_TABLE_SQL);
       await this.#pool.query(MIGRATE_SQL);
+      await this.#pool.query(CREATE_GAMES_TABLE_SQL);
       logger.log('[db] Connected to PostgreSQL.');
     } else {
       const dir = path.dirname(dataFile);
@@ -112,10 +127,15 @@ export class WalletStore {
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('the file must contain a JSON object');
         }
+        this.#games = parsed.__games__ && typeof parsed.__games__ === 'object' && !Array.isArray(parsed.__games__)
+          ? parsed.__games__
+          : {};
+        delete parsed.__games__;
         this.#json = parsed;
       } catch (error) {
         if (error.code === 'ENOENT') {
           this.#json = {};
+          this.#games = {};
         } else {
           throw new Error(`Could not read data file ${dataFile}: ${error.message}`);
         }
@@ -133,6 +153,7 @@ export class WalletStore {
       this.#pool = null;
     }
     this.#json = null;
+    this.#games = {};
     this.#ready = false;
   }
 
@@ -153,6 +174,103 @@ export class WalletStore {
       this.#validate(wallet);
       await this.#save(guildId, userId, wallet);
       return { wallet: { ...wallet }, result };
+    });
+  }
+
+  async saveGame(game) {
+    this.#assertReady();
+    return this.#exclusive(async () => {
+      if (this.#pool) {
+        await this.#pool.query(
+          `INSERT INTO games (game_id, game_type, guild_id, user_id, state, expires_at, room_id, updated_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, NOW())
+           ON CONFLICT (game_id) DO UPDATE SET
+             game_type = EXCLUDED.game_type,
+             guild_id = EXCLUDED.guild_id,
+             user_id = EXCLUDED.user_id,
+             state = EXCLUDED.state,
+             expires_at = EXCLUDED.expires_at,
+             room_id = EXCLUDED.room_id,
+             updated_at = NOW()`,
+          [game.gameId, game.gameType, game.guildId, game.userId, JSON.stringify(game.state), String(game.expiresAt), game.roomId ?? null],
+        );
+        return;
+      }
+      this.#games[game.gameId] = {
+        gameId: game.gameId,
+        gameType: game.gameType,
+        guildId: game.guildId,
+        userId: game.userId,
+        state: game.state,
+        expiresAt: game.expiresAt,
+        roomId: game.roomId ?? null,
+      };
+      const payload = { ...this.#json, __games__: this.#games };
+      const tempFile = `${this.#config.dataFile}.${process.pid}.tmp`;
+      await writeFile(tempFile, JSON.stringify(payload, null, 2), 'utf8');
+      await rename(tempFile, this.#config.dataFile);
+    });
+  }
+
+  async deleteGame(gameId) {
+    this.#assertReady();
+    return this.#exclusive(async () => {
+      if (this.#pool) {
+        await this.#pool.query('DELETE FROM games WHERE game_id = $1', [gameId]);
+        return;
+      }
+      delete this.#games[gameId];
+      const payload = { ...this.#json, __games__: this.#games };
+      const tempFile = `${this.#config.dataFile}.${process.pid}.tmp`;
+      await writeFile(tempFile, JSON.stringify(payload, null, 2), 'utf8');
+      await rename(tempFile, this.#config.dataFile);
+    });
+  }
+
+  async getGame(gameId) {
+    this.#assertReady();
+    return this.#exclusive(async () => {
+      if (this.#pool) {
+        const { rows } = await this.#pool.query(
+          'SELECT game_id, game_type, guild_id, user_id, state, expires_at, room_id FROM games WHERE game_id = $1',
+          [gameId],
+        );
+        if (rows.length === 0) return null;
+        const row = rows[0];
+        return {
+          gameId: row.game_id,
+          gameType: row.game_type,
+          guildId: row.guild_id,
+          userId: row.user_id,
+          state: typeof row.state === 'string' ? JSON.parse(row.state) : row.state,
+          expiresAt: Number(row.expires_at),
+          roomId: row.room_id ?? null,
+        };
+      }
+      const stored = this.#games[gameId];
+      if (!stored) return null;
+      return { ...stored, state: stored.state };
+    });
+  }
+
+  async listGames() {
+    this.#assertReady();
+    return this.#exclusive(async () => {
+      if (this.#pool) {
+        const { rows } = await this.#pool.query(
+          'SELECT game_id, game_type, guild_id, user_id, state, expires_at, room_id FROM games',
+        );
+        return rows.map((row) => ({
+          gameId: row.game_id,
+          gameType: row.game_type,
+          guildId: row.guild_id,
+          userId: row.user_id,
+          state: typeof row.state === 'string' ? JSON.parse(row.state) : row.state,
+          expiresAt: Number(row.expires_at),
+          roomId: row.room_id ?? null,
+        }));
+      }
+      return Object.values(this.#games).map((g) => ({ ...g }));
     });
   }
 
@@ -234,9 +352,11 @@ export class WalletStore {
       return;
     }
 
-    this.#json[this.#key(guildId, userId)] = { ...wallet };
+        this.#json[this.#key(guildId, userId)] = { ...wallet };
+    const payload = { ...this.#json, __games__: this.#games };
     const tempFile = `${this.#config.dataFile}.${process.pid}.tmp`;
-    await writeFile(tempFile, JSON.stringify(this.#json, null, 2), 'utf8');
+    await writeFile(tempFile, JSON.stringify(payload, null, 2), 'utf8');
+
     await rename(tempFile, this.#config.dataFile);
   }
 }

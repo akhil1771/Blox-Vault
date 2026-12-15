@@ -395,6 +395,39 @@ export function createInteractionHandler({
   const minesGames = new Map();
   const frameDelayMs = config?.animationDelayMs ?? 380;
 
+  async function persistGame(gameType, session) {
+    if (typeof store?.saveGame !== 'function') return;
+    try {
+      const state = { ...session };
+      if (gameType === 'mines' && session.mines instanceof Set) {
+        state.mines = [...session.mines];
+      }
+      if (session.revealed && !Array.isArray(session.revealed)) {
+        state.revealed = [...session.revealed];
+      }
+      await store.saveGame({
+        gameId: session.gameId,
+        gameType,
+        guildId: session.guildId,
+        userId: session.userId,
+        state,
+        expiresAt: session.expiresAt,
+        roomId: session.roomId ?? null,
+      });
+    } catch (error) {
+      logger?.warn?.(`[games] Failed to persist ${gameType} game ${session.gameId}: ${error.message}`);
+    }
+  }
+
+  async function dropGame(gameId) {
+    if (typeof store?.deleteGame !== 'function' || !gameId) return;
+    try {
+      await store.deleteGame(gameId);
+    } catch (error) {
+      logger?.warn?.(`[games] Failed to delete game ${gameId}: ${error.message}`);
+    }
+  }
+
   async function replyEphemeral(interaction, panel) {
     await interaction.reply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
   }
@@ -665,6 +698,7 @@ export function createInteractionHandler({
     await store.updateWallet(session.guildId, session.userId, (wallet) => {
       wallet.netProfit = (wallet.netProfit ?? 0) - session.amount;
     });
+    void dropGame(session.gameId);
     await finishInteractiveRoom(session);
   }
 
@@ -714,6 +748,7 @@ export function createInteractionHandler({
 
     pruneExpiredSessions(blackjackGames, Date.now());
     blackjackGames.set(session.gameId, session);
+    void persistGame('blackjack', session);
     await channel.send({ components: [blackjackActivePanel(session)], flags: V2_FLAG });
     await editPanel(interaction, startedPanel);
   }
@@ -776,6 +811,7 @@ export function createInteractionHandler({
     };
     pruneExpiredSessions(minesGames, Date.now());
     minesGames.set(session.gameId, session);
+    void persistGame('mines', session);
     await channel.send({ components: [minesActivePanelFor(session)], flags: V2_FLAG });
     await editPanel(
       interaction,
@@ -1119,6 +1155,7 @@ export function createInteractionHandler({
     }
     if (session.expiresAt <= Date.now()) {
       blackjackGames.delete(gameId);
+      void dropGame(gameId);
       await interaction.deferUpdate();
       await interaction.editReply({
         components: [expiredGamePanel('Blackjack', session.fairness ?? null)],
@@ -1157,6 +1194,7 @@ export function createInteractionHandler({
         session.state.profit,
       );
       blackjackGames.delete(gameId);
+      void dropGame(gameId);
       await interaction.editReply({
         components: [blackjackFinalPanel(session, wallet.balance)],
         flags: V2_FLAG,
@@ -1166,6 +1204,7 @@ export function createInteractionHandler({
     }
 
     await interaction.editReply({ components: [blackjackActivePanel(session)], flags: V2_FLAG });
+    void persistGame('blackjack', session);
   }
 
   async function handleMines(interaction) {
@@ -1212,6 +1251,7 @@ export function createInteractionHandler({
     }
     if (session.expiresAt <= Date.now()) {
       minesGames.delete(gameId);
+      void dropGame(gameId);
       await interaction.deferUpdate();
       await interaction.editReply({
         components: [expiredGamePanel('Mines', session.fairness ?? null)],
@@ -1247,6 +1287,7 @@ export function createInteractionHandler({
         await interaction.deferUpdate();
         const wallet = await creditPayout(session.guildId, session.userId, 0, -session.amount);
         minesGames.delete(gameId);
+        void dropGame(gameId);
         const quote = [
           `You hit a mine on tile **${index + 1}** after **${session.revealed.length}** safe picks.`,
           outcomeLine(-session.amount, session.amount, 0),
@@ -1266,6 +1307,7 @@ export function createInteractionHandler({
       session.revealed.push(index);
       await interaction.deferUpdate();
       await interaction.editReply({ components: [minesActivePanelFor(session)], flags: V2_FLAG });
+      void persistGame('mines', session);
       return;
     }
 
@@ -1290,6 +1332,7 @@ export function createInteractionHandler({
       await interaction.deferUpdate();
       const wallet = await creditPayout(session.guildId, session.userId, payout, profit);
       minesGames.delete(gameId);
+      void dropGame(gameId);
       const quote = [
         `You cashed out after **${session.revealed.length}** safe picks at **${formatMultiplier(multiplier)}**.`,
         outcomeLine(profit, session.amount, payout),
@@ -1813,7 +1856,7 @@ export function createInteractionHandler({
     }
   }
 
-  return async function handleInteraction(interaction) {
+  const handleInteraction = async function handleInteraction(interaction) {
     try {
       if (interaction.isChatInputCommand()) {
         await handleChatInputCommand(interaction);
@@ -2046,4 +2089,50 @@ export function createInteractionHandler({
       await replyWithError(interaction);
     }
   };
+
+  handleInteraction.restoreGames = async function restoreGames() {
+    if (typeof store?.listGames !== 'function') return;
+    try {
+      const games = await store.listGames();
+      const now = Date.now();
+      for (const game of games) {
+        if (!game || !game.gameId) continue;
+        if (game.expiresAt <= now) {
+          if (typeof store.updateWallet === 'function' && game.guildId && game.userId) {
+            try {
+              await store.updateWallet(game.guildId, game.userId, (wallet) => {
+                wallet.netProfit = (wallet.netProfit ?? 0) - (game.state?.amount ?? 0);
+              });
+            } catch {
+              // best effort
+            }
+          }
+          await dropGame(game.gameId);
+          continue;
+        }
+        const session = { ...(game.state || {}) };
+        if (game.gameType === 'mines' && Array.isArray(session.mines)) {
+          session.mines = new Set(session.mines);
+        }
+        if (game.gameType === 'mines' && Array.isArray(session.revealed)) {
+          session.revealed = [...session.revealed];
+        }
+        session.gameId = game.gameId;
+        session.guildId = game.guildId;
+        session.userId = game.userId;
+        session.expiresAt = game.expiresAt;
+        session.roomId = game.roomId ?? null;
+        session.settling = session.settling ?? false;
+        if (game.gameType === 'blackjack') {
+          blackjackGames.set(game.gameId, session);
+        } else if (game.gameType === 'mines') {
+          minesGames.set(game.gameId, session);
+        }
+      }
+    } catch (error) {
+      logger?.warn?.(`[games] Restore failed: ${error?.message ?? error}`);
+    }
+  };
+
+  return handleInteraction;
 }

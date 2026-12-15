@@ -60,10 +60,8 @@ async function main() {
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
 
   client.on('error', (error) => logger.error('[discord] Client error:', error));
-  client.on(
-    Events.InteractionCreate,
-    createInteractionHandler({ store, tickets, rooms, deposits, config, logger }),
-  );
+  const interactionHandler = createInteractionHandler({ store, tickets, rooms, deposits, config, logger });
+  client.on(Events.InteractionCreate, interactionHandler);
   client.once(Events.ClientReady, (readyClient) => {
     logger.log(`[discord] Logged in as ${readyClient.user.tag}.`);
     logger.log(
@@ -76,6 +74,11 @@ async function main() {
     rooms.restoreRooms().catch((error) => {
       logger.error(`[rooms] Restore failed: ${error.message}`);
     });
+    if (typeof interactionHandler.restoreGames === 'function') {
+      interactionHandler.restoreGames().catch((error) => {
+        logger.error(`[games] Restore failed: ${error?.message ?? error}`);
+      });
+    }
   });
 
   await registerCommands(config, logger);
