@@ -28,6 +28,17 @@ export const commandData = [
     .setDescription('Buy, manage, or close your private gambling room.'),
 
   new SlashCommandBuilder()
+    .setName('fair')
+    .setDescription('View provably fair verification details, or set your client seed.')
+    .addStringOption((option) =>
+      option
+        .setName('seed')
+        .setDescription('New client seed (1 to 60 characters)')
+        .setMinLength(1)
+        .setMaxLength(60),
+    ),
+
+  new SlashCommandBuilder()
     .setName('transfer')
     .setDescription('Send Robux to another server member.')
     .addUserOption((option) =>

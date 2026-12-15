@@ -1,5 +1,7 @@
 import { randomInt } from 'node:crypto';
 
+const defaultRng = { int: (min, max) => randomInt(min, max) };
+
 export const MAX_BET = 1_000_000_000;
 export const LIMBO_MIN_TARGET = 1.01;
 export const LIMBO_MAX_TARGET = 100;
@@ -16,8 +18,8 @@ const SLOT_BY_KEY = new Map(SLOT_SYMBOLS.map((symbol) => [symbol.key, symbol]));
 const TOTAL_SLOT_WEIGHT = SLOT_SYMBOLS.reduce((sum, symbol) => sum + symbol.weight, 0);
 
 // Coinflip: 50% chance, 2x total payout (bet + equal profit).
-export function flipCoin() {
-  return randomInt(0, 2) === 0 ? 'heads' : 'tails';
+export function flipCoin(rng = defaultRng) {
+  return rng.int(0, 2) === 0 ? 'heads' : 'tails';
 }
 
 export function resolveCoinflip(amount, choice, result) {
@@ -27,8 +29,8 @@ export function resolveCoinflip(amount, choice, result) {
 }
 
 // Limbo: result is drawn so P(result >= target) = 1 / target.
-export function rollLimbo() {
-  const step = randomInt(1, 1_000_001);
+export function rollLimbo(rng = defaultRng) {
+  const step = rng.int(1, 1_000_001);
   return Math.floor(100_000_000 / step) / 100;
 }
 
@@ -39,8 +41,8 @@ export function resolveLimbo(amount, target, result) {
 }
 
 // Dice: guess one number from 1 to 6. An exact match pays 6x total.
-export function rollDice() {
-  return randomInt(1, 7);
+export function rollDice(rng = defaultRng) {
+  return rng.int(1, 7);
 }
 
 export function resolveDice(amount, guess, roll) {
@@ -49,8 +51,8 @@ export function resolveDice(amount, guess, roll) {
   return { result: roll, guess, won, payout, profit: payout - amount };
 }
 
-function pickSlotKey() {
-  let roll = randomInt(0, TOTAL_SLOT_WEIGHT);
+function pickSlotKey(rng = defaultRng) {
+  let roll = rng.int(0, TOTAL_SLOT_WEIGHT);
   for (const symbol of SLOT_SYMBOLS) {
     if (roll < symbol.weight) {
       return symbol.key;
@@ -60,8 +62,8 @@ function pickSlotKey() {
   return SLOT_SYMBOLS[0].key;
 }
 
-export function rollSlots() {
-  return [pickSlotKey(), pickSlotKey(), pickSlotKey()];
+export function rollSlots(rng = defaultRng) {
+  return [pickSlotKey(rng), pickSlotKey(rng), pickSlotKey(rng)];
 }
 
 export function slotLabel(key) {
@@ -99,10 +101,10 @@ export function resolveSlots(amount, reels) {
 
 const CARD_RANKS = Object.freeze(['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']);
 const CARD_SUITS = Object.freeze(['Spades', 'Hearts', 'Diamonds', 'Clubs']);
-const BLACKJACK_SHOE_SIZE = 6;
+export const BLACKJACK_SHOE_SIZE = 6;
 
 // Builds a shuffled multi-deck shoe. The last card is drawn first.
-export function buildShoe(decks = BLACKJACK_SHOE_SIZE) {
+export function buildShoe(decks = BLACKJACK_SHOE_SIZE, rng = defaultRng) {
   const shoe = [];
   for (let deck = 0; deck < decks; deck += 1) {
     for (const suit of CARD_SUITS) {
@@ -112,7 +114,7 @@ export function buildShoe(decks = BLACKJACK_SHOE_SIZE) {
     }
   }
   for (let index = shoe.length - 1; index > 0; index -= 1) {
-    const swap = randomInt(0, index + 1);
+    const swap = rng.int(0, index + 1);
     [shoe[index], shoe[swap]] = [shoe[swap], shoe[index]];
   }
   return shoe;
@@ -260,7 +262,7 @@ export const MINES_MIN_COUNT = 1;
 export const MINES_MAX_COUNT = 24;
 const MINES_HOUSE_EDGE = 0.97;
 
-export function placeMines(mineCount, totalTiles = MINES_GRID_SIZE) {
+export function placeMines(mineCount, totalTiles = MINES_GRID_SIZE, rng = defaultRng) {
   if (!Number.isInteger(totalTiles) || totalTiles < 2) {
     throw new RangeError('totalTiles must be an integer of at least 2.');
   }
@@ -269,7 +271,7 @@ export function placeMines(mineCount, totalTiles = MINES_GRID_SIZE) {
   }
   const tiles = Array.from({ length: totalTiles }, (_, index) => index);
   for (let index = tiles.length - 1; index > 0; index -= 1) {
-    const swap = randomInt(0, index + 1);
+    const swap = rng.int(0, index + 1);
     [tiles[index], tiles[swap]] = [tiles[swap], tiles[index]];
   }
   return new Set(tiles.slice(0, mineCount));

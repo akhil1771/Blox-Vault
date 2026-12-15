@@ -181,6 +181,7 @@ test('all requested slash commands are registered', () => {
     'account',
     'deposit',
     'room',
+    'fair',
     'transfer',
     'coinflip',
     'limbo',
@@ -207,6 +208,13 @@ test('all requested slash commands are registered', () => {
   assert.equal(mineOption.min_value, 1);
   assert.equal(mineOption.max_value, 24);
   assert.notEqual(mineOption.required, true);
+
+  const fair = commandData.find((command) => command.name === 'fair');
+  assert.deepEqual(
+    fair.options.map((option) => option.name),
+    ['seed'],
+  );
+  assert.notEqual(fair.options[0].required, true);
 
   const transfer = commandData.find((command) => command.name === 'transfer');
   assert.deepEqual(

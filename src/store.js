@@ -14,18 +14,21 @@ CREATE TABLE IF NOT EXISTS wallets (
   net_profit BIGINT NOT NULL DEFAULT 0,
   games_played INTEGER NOT NULL DEFAULT 0,
   wins INTEGER NOT NULL DEFAULT 0,
+  client_seed TEXT NOT NULL DEFAULT '',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (guild_id, user_id)
 )`;
 
 const MIGRATE_SQL = `
-ALTER TABLE wallets ADD COLUMN IF NOT EXISTS net_profit BIGINT NOT NULL DEFAULT 0`;
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS net_profit BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS client_seed TEXT NOT NULL DEFAULT ''`;
 
 const UPSERT_SQL = `
 INSERT INTO wallets (
-  guild_id, user_id, balance, total_wagered, total_won, net_profit, games_played, wins, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+  guild_id, user_id, balance, total_wagered, total_won, net_profit, games_played, wins,
+  client_seed, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
 ON CONFLICT (guild_id, user_id) DO UPDATE SET
   balance = EXCLUDED.balance,
   total_wagered = EXCLUDED.total_wagered,
@@ -33,6 +36,7 @@ ON CONFLICT (guild_id, user_id) DO UPDATE SET
   net_profit = EXCLUDED.net_profit,
   games_played = EXCLUDED.games_played,
   wins = EXCLUDED.wins,
+  client_seed = EXCLUDED.client_seed,
   updated_at = NOW()`;
 
 const WALLET_FIELDS = ['balance', 'totalWagered', 'totalWon', 'gamesPlayed', 'wins'];
@@ -45,6 +49,7 @@ function blankWallet(startingBalance) {
     netProfit: 0,
     gamesPlayed: 0,
     wins: 0,
+    clientSeed: '',
   };
 }
 
@@ -177,12 +182,15 @@ export class WalletStore {
     if (!Number.isSafeInteger(wallet.netProfit)) {
       throw new Error('Invalid wallet value for netProfit.');
     }
+    if (typeof wallet.clientSeed !== 'string' || wallet.clientSeed.length > 60) {
+      throw new Error('Invalid wallet value for clientSeed.');
+    }
   }
 
   async #load(guildId, userId) {
     if (this.#pool) {
       const { rows } = await this.#pool.query(
-        `SELECT balance, total_wagered, total_won, net_profit, games_played, wins
+        `SELECT balance, total_wagered, total_won, net_profit, games_played, wins, client_seed
          FROM wallets WHERE guild_id = $1 AND user_id = $2`,
         [guildId, userId],
       );
@@ -197,6 +205,7 @@ export class WalletStore {
         netProfit: Number(row.net_profit),
         gamesPlayed: Number(row.games_played),
         wins: Number(row.wins),
+        clientSeed: typeof row.client_seed === 'string' ? row.client_seed : '',
       };
     }
 
@@ -220,6 +229,7 @@ export class WalletStore {
         String(wallet.netProfit),
         wallet.gamesPlayed,
         wallet.wins,
+        wallet.clientSeed ?? '',
       ]);
       return;
     }

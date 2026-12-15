@@ -12,6 +12,7 @@ import {
   depositSoonPanel,
   errorPanel,
   expiredGamePanel,
+  fairPanel,
   formatMultiplier,
   formatRobux,
   gameAnimationPanel,
@@ -35,9 +36,11 @@ import {
   roomFeeForBet,
 } from './rooms.js';
 import {
+  BLACKJACK_SHOE_SIZE,
   LIMBO_MAX_TARGET,
   LIMBO_MIN_TARGET,
   MAX_BET,
+  buildShoe,
   flipCoin,
   handValue,
   hitBlackjack,
@@ -54,6 +57,12 @@ import {
   standBlackjack,
   startBlackjack as dealBlackjack,
 } from './games.js';
+import {
+  MAX_CLIENT_SEED_LENGTH,
+  createBetFairness,
+  createProvablyFairRng,
+  normalizeClientSeed,
+} from './fair.js';
 
 const V2_FLAG = MessageFlags.IsComponentsV2;
 const V2_EPHEMERAL_FLAGS = MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral;
@@ -190,16 +199,16 @@ function walletUserFrom(interaction) {
   };
 }
 
-function playInstantOutcome(game, params, amount) {
+function playInstantOutcome(game, params, amount, rng) {
   switch (game) {
     case 'coinflip':
-      return resolveCoinflip(amount, params.choice, flipCoin());
+      return resolveCoinflip(amount, params.choice, flipCoin(rng));
     case 'limbo':
-      return resolveLimbo(amount, params.target, rollLimbo());
+      return resolveLimbo(amount, params.target, rollLimbo(rng));
     case 'dice':
-      return resolveDice(amount, params.guess, rollDice());
+      return resolveDice(amount, params.guess, rollDice(rng));
     case 'slots':
-      return resolveSlots(amount, rollSlots());
+      return resolveSlots(amount, rollSlots(rng));
     default:
       throw new Error(`Unknown instant game: ${game}`);
   }
@@ -232,6 +241,7 @@ function instantGamePresentation(pending, outcome, balance) {
       payout: outcome.payout,
       balance,
       outcome: outcomeStatus(outcome.profit, amount, outcome.payout),
+      fairness: pending.fairness,
     });
     return { frames, final };
   }
@@ -263,6 +273,7 @@ function instantGamePresentation(pending, outcome, balance) {
       payout: outcome.payout,
       balance,
       outcome: outcomeStatus(outcome.profit, amount, outcome.payout),
+      fairness: pending.fairness,
     });
     return { frames, final };
   }
@@ -296,6 +307,7 @@ function instantGamePresentation(pending, outcome, balance) {
       payout: outcome.payout,
       balance,
       outcome: outcomeStatus(outcome.profit, amount, outcome.payout),
+      fairness: pending.fairness,
     });
     return { frames, final };
   }
@@ -325,6 +337,7 @@ function instantGamePresentation(pending, outcome, balance) {
     payout: outcome.payout,
     balance,
     outcome: outcome.outcome,
+    fairness: pending.fairness,
   });
   return { frames, final };
 }
@@ -521,6 +534,7 @@ export function createInteractionHandler({
       return;
     }
 
+    const fairness = createBetFairness({ wallet });
     pruneExpiredBets(pendingBets, Date.now());
     const gameId = newGameId('bet');
     const pending = {
@@ -532,6 +546,7 @@ export function createInteractionHandler({
       amount,
       params,
       fields,
+      fairness,
       useRoom: false,
       expiresAt: Date.now() + BET_CONFIRM_TTL_MS,
       settling: false,
@@ -547,6 +562,7 @@ export function createInteractionHandler({
         roomFee: preview.fee,
         room: preview.room,
         fields,
+        fairness,
         expiresAt: pending.expiresAt,
         useRoom: false,
       }),
@@ -565,6 +581,7 @@ export function createInteractionHandler({
         roomFee: preview.fee,
         room: preview.room,
         fields: pending.fields ?? [],
+        fairness: pending.fairness ?? null,
         expiresAt: pending.expiresAt,
         useRoom: pending.useRoom,
       }),
@@ -615,6 +632,7 @@ export function createInteractionHandler({
       payout: state.payout,
       balance,
       quote: blackjackOutcomeLines(state),
+      fairness: session.fairness ?? null,
     });
   }
 
@@ -632,13 +650,18 @@ export function createInteractionHandler({
   }
 
   async function beginBlackjackInRoom(interaction, pending, fee, roomUse, channel) {
-    const state = startBlackjack(pending.amount);
+    const fairness = pending.fairness ?? null;
+    const rng = fairness ? createProvablyFairRng(fairness) : undefined;
+    const state = rng
+      ? startBlackjack(pending.amount, buildShoe(BLACKJACK_SHOE_SIZE, rng))
+      : startBlackjack(pending.amount);
     const session = {
       gameId: newGameId('bj'),
       userId: pending.userId,
       guildId: pending.guildId,
       amount: pending.amount,
       state,
+      fairness,
       expiresAt: Date.now() + GAME_TTL_MS,
       settling: false,
       roomId: roomUse?.room.channelId ?? null,
@@ -705,18 +728,25 @@ export function createInteractionHandler({
       safePicks: session.revealed.length,
       multiplier,
       quote,
+      fairness: session.fairness ?? null,
     });
   }
 
   async function beginMinesInRoom(interaction, pending, fee, roomUse, channel) {
     const mineCount = pending.params.mineCount;
+    const fairness = pending.fairness ?? null;
+    const rng = fairness ? createProvablyFairRng(fairness) : undefined;
+    const mines = rng
+      ? placeMines(mineCount, MINES_GRID_SIZE, rng)
+      : placeMines(mineCount);
     const session = {
       gameId: newGameId('ms'),
       userId: pending.userId,
       guildId: pending.guildId,
       amount: pending.amount,
       mineCount,
-      mines: placeMines(mineCount),
+      mines,
+      fairness,
       revealed: [],
       expiresAt: Date.now() + GAME_TTL_MS,
       settling: false,
@@ -821,7 +851,8 @@ export function createInteractionHandler({
         return { insufficient: true };
       }
       wallet.balance -= charge;
-      const outcome = playInstantOutcome(pending.game, pending.params, amount);
+      const rng = pending.fairness ? createProvablyFairRng(pending.fairness) : undefined;
+      const outcome = playInstantOutcome(pending.game, pending.params, amount, rng);
       const payout = outcome.payout ?? 0;
       const profit = payout - amount;
       wallet.balance += payout;
@@ -1063,7 +1094,10 @@ export function createInteractionHandler({
     if (session.expiresAt <= Date.now()) {
       blackjackGames.delete(gameId);
       await interaction.deferUpdate();
-      await interaction.editReply({ components: [expiredGamePanel('Blackjack')], flags: V2_FLAG });
+      await interaction.editReply({
+        components: [expiredGamePanel('Blackjack', session.fairness ?? null)],
+        flags: V2_FLAG,
+      });
       await recordExpiredLoss(session);
       return;
     }
@@ -1150,7 +1184,10 @@ export function createInteractionHandler({
     if (session.expiresAt <= Date.now()) {
       minesGames.delete(gameId);
       await interaction.deferUpdate();
-      await interaction.editReply({ components: [expiredGamePanel('Mines')], flags: V2_FLAG });
+      await interaction.editReply({
+        components: [expiredGamePanel('Mines', session.fairness ?? null)],
+        flags: V2_FLAG,
+      });
       await recordExpiredLoss(session);
       return;
     }
@@ -1582,6 +1619,39 @@ export function createInteractionHandler({
     );
   }
 
+  async function handleFair(interaction) {
+    await interaction.deferReply();
+    const rawSeed = interaction.options.getString('seed');
+    let wallet = await store.getWallet(interaction.guildId, interaction.user.id);
+    let notice = null;
+    if (rawSeed !== null && rawSeed !== undefined) {
+      const seed = String(rawSeed).trim();
+      if (!seed || seed.length > MAX_CLIENT_SEED_LENGTH) {
+        await editPanel(
+          interaction,
+          errorPanel(
+            'Invalid Seed',
+            `Choose a client seed from 1 to ${MAX_CLIENT_SEED_LENGTH} characters.`,
+          ),
+        );
+        return;
+      }
+      const updated = await store.updateWallet(
+        interaction.guildId,
+        interaction.user.id,
+        (walletState) => {
+          walletState.clientSeed = seed;
+        },
+      );
+      wallet = updated.wallet;
+      notice = `Client seed saved. New bets will use \`${seed}\`.`;
+    }
+    await editPanel(
+      interaction,
+      fairPanel({ clientSeed: normalizeClientSeed(wallet.clientSeed), notice }),
+    );
+  }
+
   async function handleChatInputCommand(interaction) {
     if (!interaction.guildId || !interaction.guild) {
       await replyEphemeral(interaction, errorPanel('Server Only', 'Use this command inside a server.'));
@@ -1600,6 +1670,9 @@ export function createInteractionHandler({
         break;
       case 'room':
         await handleRoom(interaction);
+        break;
+      case 'fair':
+        await handleFair(interaction);
         break;
       case 'transfer':
         await handleTransfer(interaction);

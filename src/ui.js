@@ -117,13 +117,30 @@ export function errorPanel(title, description) {
   return basePanel({ title, quote: String(description).split('\n') });
 }
 
-export function expiredGamePanel(gameName = 'This game') {
+function fairnessStats(fairness) {
+  if (!fairness) {
+    return [];
+  }
+  return [
+    { label: 'Server seed', value: `\`${fairness.serverSeed}\`` },
+    { label: 'Client seed', value: `\`${fairness.clientSeed}\`` },
+    { label: 'Nonce', value: `**${fairness.nonce}**` },
+  ];
+}
+
+export function expiredGamePanel(gameName = 'This game', fairness = null) {
+  const lines = [
+    `${gameName} expired before it finished.`,
+    '**Outcome** · Loss · the stake was forfeited.',
+  ];
+  if (fairness) {
+    lines.push(`**Server seed** · \`${fairness.serverSeed}\``);
+    lines.push(`**Client seed** · \`${fairness.clientSeed}\``);
+    lines.push(`**Nonce** · **${fairness.nonce}**`);
+  }
   return basePanel({
     title: 'Game Expired',
-    quote: [
-      `${gameName} expired before it finished.`,
-      '**Outcome** · Loss · the stake was forfeited.',
-    ],
+    quote: lines,
     accentColor: LOSS_COLOR,
   });
 }
@@ -295,6 +312,7 @@ export function betConfirmPanel({
   fields = [],
   expiresAt,
   useRoom = false,
+  fairness = null,
 }) {
   const charge = useRoom ? amount + (room ? 0 : roomFee) : amount;
   let roomLine;
@@ -316,11 +334,15 @@ export function betConfirmPanel({
       useRoom
         ? 'Review your bet. The game will start in your private room.'
         : 'Review your bet. The game will start in this channel.',
+      'Provably fair · the server seed hash is locked before you confirm and the server seed is shown after the game.',
     ],
     stats: [
       ...fields,
       { label: 'Bet', value: moneyCode(amount) },
       roomLine,
+      ...(fairness
+        ? [{ label: 'Server seed hash', value: `\`${fairness.serverSeedHash}\`` }]
+        : []),
       { label: 'Total charge', value: `**${formatRobux(charge)}**` },
     ],
     actionRows: [
@@ -543,6 +565,7 @@ export function gameResultPanel({
   payout,
   balance,
   outcome = null,
+  fairness = null,
 }) {
   return basePanel({
     title,
@@ -553,6 +576,7 @@ export function gameResultPanel({
       { label: 'Stake', value: moneyCode(amount) },
       { label: 'Payout', value: moneyCode(payout) },
       { label: 'New balance', value: `**${formatRobux(balance)}**` },
+      ...fairnessStats(fairness),
     ],
   });
 }
@@ -569,6 +593,7 @@ export function blackjackPanel({
   balance = null,
   quote = [],
   expiresAt = null,
+  fairness = null,
 }) {
   const active = outcome === null;
   const playerTotal = handValue(player);
@@ -588,6 +613,7 @@ export function blackjackPanel({
     stats.push(
       { label: 'Payout', value: moneyCode(payout) },
       { label: 'New balance', value: `**${formatRobux(balance)}**` },
+      ...fairnessStats(fairness),
     );
   }
 
@@ -740,6 +766,7 @@ export function minesResultPanel({
   safePicks,
   multiplier,
   quote,
+  fairness = null,
 }) {
   const gridRows = minesGridRows({
     revealed,
@@ -759,6 +786,7 @@ export function minesResultPanel({
   stats.push(
     { label: 'Payout', value: moneyCode(payout) },
     { label: 'New balance', value: `**${formatRobux(balance)}**` },
+    ...fairnessStats(fairness),
   );
 
   return basePanel({
@@ -767,6 +795,30 @@ export function minesResultPanel({
     stats,
     actionRows: gridRows,
     accentColor: outcomeColor(outcome),
+  });
+}
+
+export function fairPanel({ clientSeed, notice = null }) {
+  return basePanel({
+    title: 'Provably Fair',
+    quote: [
+      ...(notice ? [notice] : []),
+      `**Client seed** · \`${clientSeed}\``,
+      'Every bet gets a new random server seed. Confirm Bet shows the SHA-256 hash of that seed before you confirm. After the game ends, the result shows the server seed so you can check the hash and replay the result.',
+      'Use `/fair seed:<text>` to choose your own client seed. It applies to new bets.',
+    ],
+    stats: [
+      { label: 'Formula', value: 'HMAC-SHA256(serverSeed, clientSeed:nonce:cursor)' },
+      { label: 'Hash check', value: 'SHA-256(serverSeed) must equal the server seed hash in Confirm Bet' },
+      { label: 'Bytes', value: 'Each block gives 8 numbers from its 4-byte big-endian groups · cursor starts at 0' },
+      { label: 'Coinflip', value: '1 number from 0 to 1 · 0 is Heads, 1 is Tails' },
+      { label: 'Limbo', value: '1 number from 1 to 1,000,000 · result = floor(100,000,000 / number) / 100' },
+      { label: 'Dice', value: '1 number from 1 to 6' },
+      { label: 'Slots', value: '3 numbers from 0 to 99 · 0-39 Cherry, 40-69 Lemon, 70-87 Bell, 88-95 Diamond, 96-99 Seven' },
+      { label: 'Blackjack', value: '6-deck shoe shuffled with Fisher-Yates · the last card is drawn first' },
+      { label: 'Mines', value: '25 tiles shuffled with Fisher-Yates · the first tiles are mines' },
+    ],
+    footer: 'Integer draws skip values above the fair limit so every value in the range has the same chance.',
   });
 }
 

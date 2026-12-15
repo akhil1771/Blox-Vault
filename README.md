@@ -10,6 +10,7 @@ A Discord gambling and Robux wallet bot. It has eight slash games, animated resu
 | `/account` | Shows your account dashboard: available balance, active coin, pending withdrawals, overall profit and loss, bets, win rate, and your private room. It also has **Wallet**, **Deposit**, and **My Room** buttons. Everyone in the channel can see the reply. |
 | `/deposit` | Opens a private ticket channel for you. You pick a Robux amount from the menu and the bot replies that deposits are coming soon. |
 | `/room` | Opens your private room panel. If you do not own a room, it shows room plans to buy. If you own a room, it shows **Add Member**, **Remove Member**, and **Close Room** in a dropdown. |
+| `/fair [seed]` | Shows how provably fair verification works. Add a `seed` to set your own client seed for new bets. |
 | `/transfer user amount` | Sends Robux from your wallet to another member of the server. |
 | `/coinflip amount choice` | Flip a coin. Pick `heads` or `tails`. A win pays 2x. |
 | `/limbo amount [target]` | Pick a target from `1.01x` to `100x` (default `2x`). A win pays your bet x target. |
@@ -36,6 +37,26 @@ Payouts include your stake. All amounts are whole Robux.
 - Rooms live in the **Gambling Rooms** category. Only the owner, the bot, and added members can see a room.
 - Use the `/room` dropdown: **Add Member** shows a member picker, **Remove Member** shows a list of current members, and **Close Room** deletes the room.
 - Bet confirmations expire after 2 minutes. No Robux is charged if a confirmation expires or is cancelled.
+
+## Provably fair verification
+
+Every bet uses a provably fair system so players can check that results are not changed:
+
+1. Before you confirm, the bot creates a new random 32-byte server seed and shows its SHA-256 hash in the **Confirm Bet** panel. The server seed is secret at this point.
+2. Your client seed is used in the result. Use `/fair seed:<text>` to choose your own client seed. If you never set one, the default is `bloxvault`. The client seed applies to new bets.
+3. The result comes from a deterministic random generator: `HMAC-SHA256(serverSeed, "<clientSeed>:<nonce>:<cursor>")`. Each 32-byte block gives eight numbers from its 4-byte big-endian groups. Cursor starts at 0 and goes up by 1 for each block. Integer draws use rejection sampling so every value in the range has the same chance.
+4. After the game ends, the result panel shows the server seed, client seed, and nonce. Check that `SHA-256(serverSeed)` equals the seed hash from the confirmation. Then replay the result with the same seeds and nonce.
+
+How each game uses the numbers:
+
+- **Coinflip**: 1 number from 0 to 1. `0` is Heads and `1` is Tails.
+- **Limbo**: 1 number from 1 to 1,000,000. Result is `floor(100,000,000 / number) / 100`.
+- **Dice**: 1 number from 1 to 6.
+- **Slots**: 3 numbers from 0 to 99. `0-39` Cherry, `40-69` Lemon, `70-87` Bell, `88-95` Diamond, `96-99` Seven.
+- **Blackjack**: a 6-deck shoe is shuffled with Fisher-Yates from the last index down to 1 using `swap = int(0, index + 1)`. The last card is drawn first.
+- **Mines**: 25 tiles are shuffled the same way. The first `mineCount` tiles are mines.
+
+Blackjack and Mines show the server seed when the game ends. If a game expires, the expired panel also shows the seed.
 
 ## Game feedback
 
@@ -158,6 +179,7 @@ Other Render free plan notes:
 | `src/store.js` | Wallet storage in PostgreSQL or a local JSON file. |
 | `src/tickets.js` | Private deposit ticket creation, expiry, and cleanup. |
 | `src/rooms.js` | Private gambling rooms, room plans, pricing, members, expiry, and cleanup. |
+| `src/fair.js` | Provably fair seeds, seed hashes, and the deterministic random generator. |
 | `src/ui.js` | Purple panels, menus, and buttons. |
 | `src/health.js` | HTTP `/health` endpoint and self keep-alive ping for Render. |
 | `render.yaml` | Render Blueprint with the web service and Postgres database. |

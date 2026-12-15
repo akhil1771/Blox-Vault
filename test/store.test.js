@@ -26,6 +26,7 @@ test('JSON wallet store starts with the starting balance and persists updates', 
     netProfit: 0,
     gamesPlayed: 0,
     wins: 0,
+    clientSeed: '',
   });
 
   const { wallet } = await store.updateWallet('guild-1', 'user-1', (wallet) => {

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChannelType, Collection, MessageFlags } from 'discord.js';
 import { createInteractionHandler } from '../src/interactions.js';
+import { hashServerSeed } from '../src/fair.js';
 import {
   ROOM_PLANS,
   RoomManager,
@@ -735,6 +736,51 @@ test('transfer sends Robux between members and rejects invalid transfers', async
   outsider.guild = guild;
   await handler(outsider);
   assert.match(panelText(outsider.calls[1].payload.components[0]), /Member Not Found/);
+});
+
+test('provably fair verification commits a seed hash and reveals the seed after the game', async () => {
+  const store = createStore(1000);
+  const rooms = createRoomsStub();
+  const handler = createInteractionHandler({
+    store,
+    tickets: {},
+    rooms,
+    config: { staffRoleId: null, animationDelayMs: 0 },
+    logger: silentLogger,
+  });
+
+  const fairCommand = makeCommandInteraction('fair', { seed: '  akhil-seed  ' });
+  await handler(fairCommand);
+  assert.deepEqual(fairCommand.calls[0], { method: 'deferReply', payload: {} });
+  assert.equal(store.state.wallet.clientSeed, 'akhil-seed');
+  const fairText = panelText(fairCommand.calls[1].payload.components[0]);
+  assert.match(fairText, /Provably Fair/);
+  assert.match(fairText, /Client seed saved/);
+  assert.match(fairText, /akhil-seed/);
+  assert.match(fairText, /HMAC-SHA256/);
+
+  const invalid = makeCommandInteraction('fair', { seed: '   ' });
+  await handler(invalid);
+  assert.match(panelText(invalid.calls[1].payload.components[0]), /Invalid Seed/);
+
+  const start = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
+  await handler(start);
+  const confirmPanel = start.calls[1].payload.components[0];
+  const confirmText = panelText(confirmPanel);
+  assert.match(confirmText, /Provably fair/);
+  const hashMatch = /Server seed hash\*\* · `([0-9a-f]{64})`/.exec(confirmText);
+  assert.ok(hashMatch, 'missing server seed hash in confirm panel');
+  const confirmButton = buttonsIn(confirmPanel).find((button) => button.label === 'Confirm Bet');
+  const confirm = makeComponentInteraction(confirmButton.custom_id, '111111111111111111');
+  confirm.channel = start.channel;
+  await handler(confirm);
+  const finalPanel = start.channel.sent[0].edits[2].components[0];
+  const finalText = panelText(finalPanel);
+  const seedMatch = /\*\*Server seed\*\* · `([0-9a-f]{64})`/.exec(finalText);
+  assert.ok(seedMatch, 'missing revealed server seed in result panel');
+  assert.equal(hashServerSeed(seedMatch[1]), hashMatch[1]);
+  assert.match(finalText, /\*\*Client seed\*\* · `akhil-seed`/);
+  assert.match(finalText, /\*\*Nonce\*\* · \*\*0\*\*/);
 });
 
 test('a room can be bought and managed with add, remove, and close dropdowns', async () => {
