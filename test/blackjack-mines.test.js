@@ -326,10 +326,10 @@ test('blackjack stand pays a win and natural blackjack pays 3:2', async () => {
   const finalPanel = stand.calls[1].payload.components[0];
   assert.equal(finalPanel.toJSON().accent_color, WIN_COLOR);
   assert.match(panelText(finalPanel), /The dealer busted with \*\*25\*\*/);
-  assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Win · \*\*\+R\$ 100\*\* profit/);
-  assert.equal(store.state.wallet.balance, 1095);
+  assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Win · \*\*\+R\$ 95\*\* profit/);
+  assert.equal(store.state.wallet.balance, 1090);
   assert.equal(store.state.wallet.wins, 1);
-  assert.equal(store.state.wallet.totalWon, 100);
+  assert.equal(store.state.wallet.totalWon, 95);
   assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
 
   const naturalStore = createStore(1000);
@@ -365,12 +365,12 @@ test('blackjack stand pays a win and natural blackjack pays 3:2', async () => {
   );
   assert.equal(naturalPanel.toJSON().accent_color, WIN_COLOR);
   assert.match(panelText(naturalPanel), /pay 3:2/);
-  assert.match(panelText(naturalPanel), /R\$ 250/);
+  assert.match(panelText(naturalPanel), /R\$ 243/);
   assert.equal(buttonsIn(naturalPanel).length, 0);
-  assert.equal(naturalStore.state.wallet.balance, 1145);
+  assert.equal(naturalStore.state.wallet.balance, 1138);
   assert.equal(naturalStore.state.wallet.gamesPlayed, 1);
   assert.equal(naturalStore.state.wallet.wins, 1);
-  assert.equal(naturalStore.state.wallet.totalWon, 150);
+  assert.equal(naturalStore.state.wallet.totalWon, 143);
   assert.deepEqual(naturalRooms.state.completed, [naturalRooms.channel.id]);
 });
 
@@ -451,16 +451,16 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   const finalPanel = cashout.calls[1].payload.components[0];
   assert.equal(finalPanel.toJSON().accent_color, WIN_COLOR);
   assert.match(panelText(finalPanel), /cashed out after \*\*2\*\* safe picks at \*\*1\.25×\*\*/);
-  assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Win · \*\*\+R\$ 25\*\* profit/);
-  assert.match(panelText(finalPanel), /\*\*Payout\*\* · `R\$ 125`/);
-  assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 1,020\*\*/);
+  assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Win · \*\*\+R\$ 24\*\* profit/);
+  assert.match(panelText(finalPanel), /\*\*Payout\*\* · `R\$ 124`/);
+  assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 1,019\*\*/);
   assert.equal(buttonsIn(finalPanel).length, 25);
   assert.ok(buttonsIn(finalPanel).every((button) => button.disabled === true));
   assert.ok(buttonsIn(finalPanel).every((button) => button.label !== 'Mine'));
-  assert.equal(store.state.wallet.balance, 1020);
+  assert.equal(store.state.wallet.balance, 1019);
   assert.equal(store.state.wallet.gamesPlayed, 1);
   assert.equal(store.state.wallet.wins, 1);
-  assert.equal(store.state.wallet.totalWon, 25);
+  assert.equal(store.state.wallet.totalWon, 24);
   assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
 
   const again = makeButtonInteraction(`mines:cashout:${gameId}`, '111111111111111111');

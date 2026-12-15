@@ -823,15 +823,21 @@ export function fairPanel({ clientSeed, notice = null }) {
 }
 
 export function depositSelectRow(ownerId) {
+  const options = [
+    ...DEPOSIT_AMOUNTS.map((amount) => ({
+      label: `${amount.toLocaleString('en-US')} Robux`,
+      value: String(amount),
+    })),
+    {
+      label: 'Custom amount',
+      value: 'custom',
+      description: 'Enter your own Robux amount',
+    },
+  ];
   const menu = new StringSelectMenuBuilder()
     .setCustomId(`deposit_amount:${ownerId}`)
     .setPlaceholder('Choose a Robux amount')
-    .addOptions(
-      DEPOSIT_AMOUNTS.map((amount) => ({
-        label: `${amount.toLocaleString('en-US')} Robux`,
-        value: String(amount),
-      })),
-    );
+    .addOptions(options);
 
   return new ActionRowBuilder().addComponents(menu);
 }
@@ -855,7 +861,6 @@ export function depositTicketPanel({ ownerId, expiresAt }) {
         headerContent('Robux Deposit', [
           `Welcome, <@${ownerId}>. This is your private deposit ticket.`,
           'Choose the Robux amount you want to deposit.',
-          '**Deposit status** · Coming soon',
         ]),
       ),
     )
@@ -923,5 +928,115 @@ export function ticketExpiredPanel() {
   return basePanel({
     title: 'Ticket Expired',
     quote: ['This deposit ticket reached its time limit and will now be removed.'],
+  });
+}
+
+export function depositRequestPanel({ requestId, userId, amount, status, gamepassLink = null }) {
+  const statusText =
+    status === 'pending_link'
+      ? 'Awaiting gamepass link from admin'
+      : status === 'awaiting_payment'
+        ? 'Gamepass link sent · waiting for payment'
+        : status === 'verifying'
+          ? 'Payment submitted · verification pending'
+          : status === 'completed'
+            ? 'Deposit completed'
+            : status === 'declined'
+              ? 'Deposit declined'
+              : String(status);
+
+  const quote = [
+    `**User** · <@${userId}>`,
+    `**Amount** · ${moneyCode(amount)}`,
+    `**Status** · ${statusText}`,
+  ];
+  if (gamepassLink) {
+    quote.push(`**Gamepass link** · ${gamepassLink}`);
+  }
+
+  const actionRows = [];
+  if (status === 'pending_link') {
+    actionRows.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`deposit:sendlink:${requestId}`)
+          .setLabel('Send Gamepass Link')
+          .setStyle(ButtonStyle.Primary),
+      ),
+    );
+  }
+  if (status === 'verifying') {
+    actionRows.push(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`deposit:approve:${requestId}`)
+          .setLabel('Approve')
+          .setStyle(ButtonStyle.Success),
+        new ButtonBuilder()
+          .setCustomId(`deposit:decline:${requestId}`)
+          .setLabel('Decline')
+          .setStyle(ButtonStyle.Danger),
+      ),
+    );
+  }
+
+  return basePanel({
+    title: 'Deposit Request',
+    quote,
+    actionRows,
+    footer: `Request ${requestId}`,
+  });
+}
+
+export function depositPaymentPanel({ ownerId, amount, gamepassLink, requestId }) {
+  return basePanel({
+    title: 'Robux Deposit',
+    quote: [
+      `Pay ${moneyCode(amount)} using this gamepass:`,
+      String(gamepassLink),
+      'After you pay, click **I Paid**.',
+    ],
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`deposit:paid:${requestId}`)
+          .setLabel('I Paid')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId(`ticket_close:${ownerId}`)
+          .setLabel('Close Ticket')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+  });
+}
+
+export function depositDeclinedPanel({ ownerId, amount, gamepassLink, requestId }) {
+  return basePanel({
+    title: 'Deposit Declined',
+    quote: [
+      'The admin could not verify your payment.',
+      'Make sure you bought the gamepass, then try again.',
+      ...(gamepassLink ? [String(gamepassLink)] : []),
+    ],
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`deposit:paid:${requestId}`)
+          .setLabel('I Paid Again')
+          .setStyle(ButtonStyle.Primary),
+      ),
+    ],
+  });
+}
+
+export function depositLogPanel({ userId, amount, gamepassLink, adminId }) {
+  return basePanel({
+    title: 'Deposit Completed',
+    quote: [
+      `<@${userId}> deposited ${moneyCode(amount)}.`,
+      ...(gamepassLink ? [`Gamepass: ${String(gamepassLink)}`] : []),
+      `Approved by <@${adminId}>.`,
+    ],
   });
 }

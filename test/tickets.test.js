@@ -130,7 +130,6 @@ test('deposit ticket creates a private channel, locks the menu to its owner, and
   const text = panelText(payload.components[0]);
   assert.match(text, /private deposit ticket/);
   assert.match(text, new RegExp(`<@${owner.id}>`));
-  assert.match(text, /Coming soon/);
 
   const rows = ticketPanel.components.filter((component) => component.type === 1);
   const menuComponent = rows.flatMap((row) => row.components).find((component) => component.type === 3);

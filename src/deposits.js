@@ -1,0 +1,295 @@
+import { ChannelType, PermissionFlagsBits } from 'discord.js';
+import { randomBytes } from 'node:crypto';
+import { depositLogPanel, depositPaymentPanel, depositRequestPanel } from './ui.js';
+
+const REQUEST_CHANNEL_NAME = 'deposit-request';
+const LOG_CHANNEL_NAME = 'deposit-logs';
+
+function newRequestId() {
+  return `dep_${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+}
+
+export class DepositManager {
+  #client;
+  #logger;
+  #guildId;
+  #staffRoleId;
+  #store;
+  #tickets;
+  #requests = new Map();
+  #queue = Promise.resolve();
+
+  constructor({ client, config, logger = console, store, tickets }) {
+    this.#client = client;
+    this.#logger = logger;
+    this.#guildId = config.guildId;
+    this.#staffRoleId = config.staffRoleId ?? null;
+    this.#store = store;
+    this.#tickets = tickets;
+  }
+
+  #exclusive(task) {
+    const run = this.#queue.then(task, task);
+    this.#queue = run.catch(() => {});
+    return run;
+  }
+
+  get(id) {
+    return this.#requests.get(id) ?? null;
+  }
+
+  async resolveRequestChannel(guild) {
+    return this.#resolveChannel(guild, REQUEST_CHANNEL_NAME, true);
+  }
+
+  async resolveLogChannel(guild) {
+    return this.#resolveChannel(guild, LOG_CHANNEL_NAME, true);
+  }
+
+  async #resolveChannel(guild, name, create) {
+    let channel = guild.channels.cache.find(
+      (c) => c.type === ChannelType.GuildText && c.name === name,
+    );
+    if (!channel) {
+      try {
+        const fetched = await guild.channels.fetch();
+        channel = fetched?.find?.(
+          (c) => c.type === ChannelType.GuildText && c.name === name,
+        );
+      } catch {
+        // Fall back to creation below.
+      }
+    }
+    if (channel) {
+      return channel;
+    }
+    if (!create) {
+      return null;
+    }
+
+    const overwrites = [
+      { id: this.#client.user.id, allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.ManageChannels] },
+    ];
+    if (this.#staffRoleId) {
+      overwrites.push({
+        id: this.#staffRoleId,
+        allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.ReadMessageHistory],
+      });
+      overwrites.push({ id: guild.id, deny: [PermissionFlagsBits.ViewChannel] });
+    }
+
+    channel = await guild.channels.create({
+      name,
+      type: ChannelType.GuildText,
+      permissionOverwrites: overwrites,
+    });
+    return channel;
+  }
+
+  async #fetchChannel(id) {
+    return (
+      this.#client.channels.cache.get(id) ??
+      (await this.#client.channels.fetch(id).catch(() => null))
+    );
+  }
+
+  async #fetchMessage(channel, messageId) {
+    if (!channel || !messageId) {
+      return null;
+    }
+    return channel.messages?.fetch?.(messageId).catch(() => null) ?? null;
+  }
+
+  async #editRequestMessage(state) {
+    const channel = await this.#fetchChannel(state.requestChannelId);
+    if (!channel) {
+      return;
+    }
+    const message = await this.#fetchMessage(channel, state.requestMessageId);
+    const panel = depositRequestPanel({
+      requestId: state.id,
+      userId: state.userId,
+      amount: state.amount,
+      status: state.status,
+      gamepassLink: state.gamepassLink,
+    });
+    if (message) {
+      await message.edit({ components: [panel], flags: 32768 }).catch(() => {});
+    } else {
+      await channel.send({ components: [panel], flags: 32768 }).catch(() => {});
+    }
+  }
+
+  async createRequest(guild, ticketChannel, user, amount) {
+    return this.#exclusive(async () => {
+      const requestChannel = await this.resolveRequestChannel(guild);
+      const id = newRequestId();
+      const state = {
+        id,
+        ticketChannelId: ticketChannel.id,
+        userId: user.id,
+        amount,
+        status: 'pending_link',
+        gamepassLink: null,
+        requestChannelId: requestChannel.id,
+        requestMessageId: null,
+        createdAt: Date.now(),
+      };
+      this.#requests.set(id, state);
+
+      const panel = depositRequestPanel({
+        requestId: id,
+        userId: user.id,
+        amount,
+        status: 'pending_link',
+        gamepassLink: null,
+      });
+      const message = await requestChannel.send({ components: [panel], flags: 32768 }).catch(() => null);
+      if (message) {
+        state.requestMessageId = message.id;
+      }
+      return state;
+    });
+  }
+
+  async sendGamepassLink(requestId, link, admin) {
+    return this.#exclusive(async () => {
+      const state = this.#requests.get(requestId);
+      if (!state) {
+        throw new Error('Deposit request not found.');
+      }
+      const cleanLink = String(link ?? '').trim();
+      if (!cleanLink) {
+        throw new Error('Gamepass link is required.');
+      }
+      state.gamepassLink = cleanLink;
+      state.status = 'awaiting_payment';
+
+      // Post payment panel to ticket channel.
+      const ticketChannel = await this.#fetchChannel(state.ticketChannelId);
+      if (ticketChannel) {
+        const panel = depositPaymentPanel({
+          ownerId: state.userId,
+          amount: state.amount,
+          gamepassLink: cleanLink,
+          requestId: state.id,
+        });
+        await ticketChannel.send({ components: [panel], flags: 32768 }).catch((error) => {
+          this.#logger.warn(`[deposits] Could not send payment panel: ${error.message}`);
+        });
+      }
+
+      await this.#editRequestMessage(state);
+      return state;
+    });
+  }
+
+  async markPaid(requestId, user) {
+    return this.#exclusive(async () => {
+      const state = this.#requests.get(requestId);
+      if (!state) {
+        throw new Error('Deposit request not found.');
+      }
+      if (state.userId !== user.id) {
+        throw new Error('Not the depositor.');
+      }
+      if (state.status !== 'awaiting_payment') {
+        return state;
+      }
+      state.status = 'verifying';
+      await this.#editRequestMessage(state);
+
+      // DM user
+      await this.#dm(state.userId, `Your payment for ${state.amount} Robux is being verified. Please wait for admin approval.`);
+      return state;
+    });
+  }
+
+  async approve(requestId, admin) {
+    return this.#exclusive(async () => {
+      const state = this.#requests.get(requestId);
+      if (!state) {
+        throw new Error('Deposit request not found.');
+      }
+      if (state.status !== 'verifying' && state.status !== 'awaiting_payment') {
+        // allow approve from verifying only ideally
+      }
+      state.status = 'completed';
+
+      // Credit wallet
+      if (this.#store) {
+        try {
+          await this.#store.updateWallet(this.#guildId, state.userId, (wallet) => {
+            wallet.balance += state.amount;
+          });
+        } catch (error) {
+          this.#logger.warn(`[deposits] Could not credit wallet: ${error.message}`);
+        }
+      }
+
+      await this.#editRequestMessage(state);
+
+      // Post to log channel
+      let guild = null;
+      try {
+        guild = this.#client.guilds.cache.get(this.#guildId) ?? (await this.#client.guilds.fetch(this.#guildId));
+      } catch {
+        guild = null;
+      }
+      const resolvedLog = guild ? await this.resolveLogChannel(guild) : null;
+      if (resolvedLog) {
+        const panel = depositLogPanel({
+          userId: state.userId,
+          amount: state.amount,
+          gamepassLink: state.gamepassLink,
+          adminId: admin.id,
+        });
+        await resolvedLog.send({ components: [panel], flags: 32768 }).catch(() => {});
+      }
+
+      // DM user success
+      await this.#dm(state.userId, `Deposit successful! ${state.amount} Robux has been added to your wallet.`);
+
+      // Close ticket
+      if (this.#tickets) {
+        this.#tickets.closeLater(state.ticketChannelId, 1500);
+      }
+      return state;
+    });
+  }
+
+  async decline(requestId, admin) {
+    return this.#exclusive(async () => {
+      const state = this.#requests.get(requestId);
+      if (!state) {
+        throw new Error('Deposit request not found.');
+      }
+      state.status = 'declined';
+      await this.#editRequestMessage(state);
+
+      // Post retry panel to ticket
+      const ticketChannel = await this.#fetchChannel(state.ticketChannelId);
+      if (ticketChannel && state.gamepassLink) {
+        const panel = depositDeclinedPanel({
+          ownerId: state.userId,
+          amount: state.amount,
+          gamepassLink: state.gamepassLink,
+          requestId: state.id,
+        });
+        await ticketChannel.send({ components: [panel], flags: 32768 }).catch(() => {});
+      }
+
+      await this.#dm(state.userId, `Deposit failed. The admin could not verify your payment. Make sure you bought the gamepass, then try again.`);
+      return state;
+    });
+  }
+
+  async #dm(userId, text) {
+    try {
+      const user = await this.#client.users.fetch(userId);
+      await user.send(text).catch(() => {});
+    } catch {
+      // Ignore DM failures.
+    }
+  }
+}

@@ -285,7 +285,6 @@ test('panels use the purple accent, quoted text, separators, and Robux formattin
   }));
   assert.match(ticketText, /<@123456789012345678>/);
   assert.match(ticketText, /private deposit ticket/);
-  assert.match(ticketText, /Coming soon/);
 });
 
 test('deposit menu is tied to the ticket owner, has no emoji, and shows the coming-soon reply', () => {
@@ -293,10 +292,10 @@ test('deposit menu is tied to the ticket owner, has no emoji, and shows the comi
   const row = depositSelectRow(ownerId).toJSON();
   const menu = row.components[0];
   assert.equal(menu.custom_id, `deposit_amount:${ownerId}`);
-  assert.equal(menu.options.length, DEPOSIT_AMOUNTS.length);
+  assert.equal(menu.options.length, DEPOSIT_AMOUNTS.length + 1);
   assert.deepEqual(
     menu.options.map((option) => option.value),
-    DEPOSIT_AMOUNTS.map(String),
+    [...DEPOSIT_AMOUNTS.map(String), 'custom'],
   );
   assert.ok(menu.options.every((option) => option.emoji === undefined));
 
@@ -556,7 +555,7 @@ test('deferred replies show confirmation, animation frames, and the final colore
     ),
   );
   assert.match(panelText(channelMessages[0].edits[2].components[0]), /Outcome/);
-  assert.ok(state.wallet.balance === 900 || state.wallet.balance === 1100);
+  assert.ok(state.wallet.balance === 900 || state.wallet.balance === 1095);
 
   rooms = makeRoomsStub();
   const limboHandler = createInteractionHandler({

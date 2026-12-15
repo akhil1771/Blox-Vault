@@ -585,7 +585,7 @@ test('bet confirmation plays in the normal channel by default, and the room opti
   assert.equal(channelStart.channel.sent[0].edits.length, 3);
   assert.match(panelText(channelConfirm.calls[1].payload.components[0]), /Game Started/);
   assert.match(panelText(channelConfirm.calls[1].payload.components[0]), /Normal channel/);
-  assert.ok(store.state.wallet.balance === 900 || store.state.wallet.balance === 1100);
+  assert.ok(store.state.wallet.balance === 900 || store.state.wallet.balance === 1095);
 
   store.state.wallet.balance = 1000;
   const roomStart = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
@@ -612,7 +612,7 @@ test('bet confirmation plays in the normal channel by default, and the room opti
   await handler(roomConfirm);
   assert.equal(rooms.channel.sent.length, 1);
   assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
-  assert.ok(store.state.wallet.balance === 895 || store.state.wallet.balance === 1095);
+  assert.ok(store.state.wallet.balance === 895 || store.state.wallet.balance === 1090);
   assert.match(panelText(roomConfirm.calls[1].payload.components[0]), /5% of bet/);
 
   store.state.wallet.balance = 1000;
@@ -648,7 +648,7 @@ test('bet confirmation plays in the normal channel by default, and the room opti
   await handler(ownedConfirm);
   assert.equal(rooms.state.owned.gamesLeft, 1);
   assert.deepEqual(rooms.state.completed, [rooms.channel.id, rooms.channel.id]);
-  assert.ok(store.state.wallet.balance === 900 || store.state.wallet.balance === 1100);
+  assert.ok(store.state.wallet.balance === 900 || store.state.wallet.balance === 1095);
   assert.match(panelText(ownedConfirm.calls[1].payload.components[0]), /Game Started/);
 });
 

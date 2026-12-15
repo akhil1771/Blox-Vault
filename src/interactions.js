@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
-import { MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { MessageFlags, ModalBuilder, PermissionFlagsBits, TextInputBuilder, TextInputStyle, ActionRowBuilder } from 'discord.js';
 import {
   DEPOSIT_AMOUNTS,
   accountPanel,
+  basePanel,
   betCancelPanel,
   betConfirmPanel,
   betExpiredPanel,
@@ -97,6 +98,15 @@ function outcomeStatus(profit, amount, payout) {
   return 'loss';
 }
 
+function applyWinTax(amount, payout) {
+  const profit = payout - amount;
+  if (profit <= 0) {
+    return { payout, profit, tax: 0 };
+  }
+  const tax = Math.floor(profit * 0.05);
+  return { payout: payout - tax, profit: profit - tax, tax };
+}
+
 function outcomeLine(profit, amount, payout) {
   if (profit > 0) {
     return `**Outcome** · Win · **+${formatRobux(profit)}** profit`;
@@ -150,6 +160,13 @@ function blackjackOutcomeLines(state) {
   }
 
   return [summary, outcomeLine(state.profit, state.amount, state.payout)];
+}
+
+function isAdmin(interaction, staffRoleId) {
+  if (memberHasStaffRole(interaction, staffRoleId)) {
+    return true;
+  }
+  return Boolean(interaction.memberPermissions?.has?.(PermissionFlagsBits.ManageChannels));
 }
 
 function memberHasStaffRole(interaction, staffRoleId) {
@@ -366,6 +383,7 @@ export function createInteractionHandler({
   store,
   tickets,
   rooms = null,
+  deposits = null,
   config,
   logger = console,
   startBlackjack = dealBlackjack,
@@ -675,6 +693,9 @@ export function createInteractionHandler({
     });
 
     if (state.phase === 'done') {
+      const taxed = applyWinTax(pending.amount, state.payout);
+      state.payout = taxed.payout;
+      state.profit = taxed.profit;
       const finalWallet = await creditPayout(
         session.guildId,
         session.userId,
@@ -853,8 +874,12 @@ export function createInteractionHandler({
       wallet.balance -= charge;
       const rng = pending.fairness ? createProvablyFairRng(pending.fairness) : undefined;
       const outcome = playInstantOutcome(pending.game, pending.params, amount, rng);
-      const payout = outcome.payout ?? 0;
-      const profit = payout - amount;
+      const rawPayout = outcome.payout ?? 0;
+      const taxed = applyWinTax(amount, rawPayout);
+      const payout = taxed.payout;
+      const profit = taxed.profit;
+      outcome.payout = payout;
+      outcome.profit = profit;
       wallet.balance += payout;
       wallet.totalWagered += amount;
       wallet.totalWon += Math.max(profit, 0);
@@ -1121,6 +1146,9 @@ export function createInteractionHandler({
 
     if (session.state.phase === 'done') {
       session.settling = true;
+      const taxed = applyWinTax(session.amount, session.state.payout);
+      session.state.payout = taxed.payout;
+      session.state.profit = taxed.profit;
       const wallet = await creditPayout(
         session.guildId,
         session.userId,
@@ -1250,11 +1278,14 @@ export function createInteractionHandler({
       }
 
       session.settling = true;
-      const { multiplier, payout, profit } = resolveMinesCashout(
+      const { multiplier, payout: rawPayout, profit: rawProfit } = resolveMinesCashout(
         session.amount,
         session.mineCount,
         session.revealed.length,
       );
+      const taxed = applyWinTax(session.amount, rawPayout);
+      const payout = taxed.payout;
+      const profit = taxed.profit;
       await interaction.deferUpdate();
       const wallet = await creditPayout(session.guildId, session.userId, payout, profit);
       minesGames.delete(gameId);
@@ -1280,6 +1311,56 @@ export function createInteractionHandler({
     );
   }
 
+  async function processDepositAmount(interaction, ownerId, amount, deferred) {
+    if (!Number.isSafeInteger(amount) || amount < 1) {
+      const panel = errorPanel('Invalid Amount', 'Enter a whole Robux amount of at least 1.');
+      if (deferred) {
+        await interaction.editReply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      } else {
+        await interaction.reply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      }
+      return;
+    }
+    if (!deposits) {
+      const panel = depositSoonPanel(amount);
+      if (deferred) {
+        await interaction.editReply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      } else {
+        await interaction.reply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      }
+      return;
+    }
+    try {
+      const state = await deposits.createRequest(interaction.guild, interaction.channel, interaction.user, amount);
+      const panel = basePanel({
+        title: 'Deposit Requested',
+        quote: [
+          `Your deposit request for **${formatRobux(amount)}** was sent to the admin channel.`,
+          'An admin will send a gamepass link for you to pay.',
+        ],
+      });
+      if (deferred) {
+        await interaction.editReply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      } else {
+        await interaction.reply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      }
+      try {
+        await interaction.user.send(`Deposit ticket opened. Your request for ${formatRobux(amount)} was submitted.`);
+      } catch {
+        // Ignore DM failures.
+      }
+      return state;
+    } catch (error) {
+      logger.warn(`[interactions] Deposit request failed: ${error.message}`);
+      const panel = errorPanel('Deposit Failed', 'Could not create the deposit request. Please try again.');
+      if (deferred) {
+        await interaction.editReply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      } else {
+        await interaction.reply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
+      }
+    }
+  }
+
   async function handleDepositSelect(interaction) {
     const ownerId = interaction.customId.split(':')[1] ?? '';
     if (interaction.user.id !== ownerId) {
@@ -1287,7 +1368,26 @@ export function createInteractionHandler({
       return;
     }
 
-    const amount = Number(interaction.values[0]);
+    const value = interaction.values[0];
+    if (value === 'custom') {
+      const modal = new ModalBuilder()
+        .setCustomId(`deposit:custommodal:${ownerId}`)
+        .setTitle('Deposit Amount')
+        .addComponents(
+          new ActionRowBuilder().addComponents(
+            new TextInputBuilder()
+              .setCustomId('amount')
+              .setLabel('Robux amount')
+              .setStyle(TextInputStyle.Short)
+              .setRequired(true)
+              .setMaxLength(12),
+          ),
+        );
+      await interaction.showModal(modal);
+      return;
+    }
+
+    const amount = Number(value);
     if (!DEPOSIT_AMOUNTS.includes(amount)) {
       await replyEphemeral(
         interaction,
@@ -1296,7 +1396,7 @@ export function createInteractionHandler({
       return;
     }
 
-    await replyEphemeral(interaction, depositSoonPanel(amount));
+    await processDepositAmount(interaction, ownerId, amount, false);
   }
 
   async function handleTicketClose(interaction) {
@@ -1750,6 +1850,113 @@ export function createInteractionHandler({
         interaction.customId.startsWith('room:adduser:')
       ) {
         await handleRoomAddUser(interaction);
+      } else if (interaction.isModalSubmit && interaction.isModalSubmit()) {
+        const cid = interaction.customId ?? '';
+        if (cid.startsWith('deposit:custommodal:')) {
+          const ownerId = cid.split(':')[2] ?? '';
+          if (interaction.user.id !== ownerId) {
+            await replyEphemeral(interaction, ticketPrivatePanel(ownerId));
+            return;
+          }
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+          const raw = interaction.fields.getTextInputValue('amount');
+          const amount = Number(String(raw).trim());
+          await processDepositAmount(interaction, ownerId, amount, true);
+        } else if (cid.startsWith('deposit:linkmodal:')) {
+          const requestId = cid.split(':')[2] ?? '';
+          if (!isAdmin(interaction, config.staffRoleId)) {
+            await replyEphemeral(interaction, errorPanel('Not Allowed', 'Only staff can send a gamepass link.'));
+            return;
+          }
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+          const link = interaction.fields.getTextInputValue('link');
+          try {
+            await deposits.sendGamepassLink(requestId, link, interaction.user);
+            await interaction.editReply({
+              components: [basePanel({ title: 'Link Sent', quote: ['The gamepass link was sent to the deposit ticket.'] })],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
+          } catch (error) {
+            logger.warn(`[interactions] Send link failed: ${error.message}`);
+            await interaction.editReply({
+              components: [errorPanel('Failed', 'Could not send the gamepass link.')],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
+          }
+        }
+      } else if (interaction.isButton() && interaction.customId.startsWith('deposit:')) {
+        const cid = interaction.customId;
+        const parts = cid.split(':');
+        const action = parts[1];
+        const requestId = parts[2];
+        const state = deposits ? deposits.get(requestId) : null;
+
+        if (action === 'sendlink') {
+          if (!isAdmin(interaction, config.staffRoleId)) {
+            await replyEphemeral(interaction, errorPanel('Not Allowed', 'Only staff can send a gamepass link.'));
+            return;
+          }
+          const modal = new ModalBuilder()
+            .setCustomId(`deposit:linkmodal:${requestId}`)
+            .setTitle('Send Gamepass Link')
+            .addComponents(
+              new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                  .setCustomId('link')
+                  .setLabel('Gamepass link')
+                  .setStyle(TextInputStyle.Short)
+                  .setRequired(true),
+              ),
+            );
+          await interaction.showModal(modal);
+          return;
+        }
+
+        if (action === 'paid') {
+          if (!state || interaction.user.id !== state.userId) {
+            await replyEphemeral(interaction, errorPanel('Not Your Request', 'Only the depositor can confirm payment.'));
+            return;
+          }
+          await interaction.deferUpdate();
+          try {
+            await deposits.markPaid(requestId, interaction.user);
+            await interaction.followUp({
+              components: [basePanel({ title: 'Payment Submitted', quote: ['Your payment is being verified by an admin.'] })],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
+          } catch (error) {
+            logger.warn(`[interactions] markPaid failed: ${error.message}`);
+          }
+          return;
+        }
+
+        if (action === 'approve') {
+          if (!isAdmin(interaction, config.staffRoleId)) {
+            await replyEphemeral(interaction, errorPanel('Not Allowed', 'Only staff can approve deposits.'));
+            return;
+          }
+          await interaction.deferUpdate();
+          try {
+            await deposits.approve(requestId, interaction.user);
+          } catch (error) {
+            logger.warn(`[interactions] approve failed: ${error.message}`);
+          }
+          return;
+        }
+
+        if (action === 'decline') {
+          if (!isAdmin(interaction, config.staffRoleId)) {
+            await replyEphemeral(interaction, errorPanel('Not Allowed', 'Only staff can decline deposits.'));
+            return;
+          }
+          await interaction.deferUpdate();
+          try {
+            await deposits.decline(requestId, interaction.user);
+          } catch (error) {
+            logger.warn(`[interactions] decline failed: ${error.message}`);
+          }
+          return;
+        }
       }
     } catch (error) {
       const label = interaction.isChatInputCommand()

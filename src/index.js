@@ -6,6 +6,7 @@ import { createInteractionHandler } from './interactions.js';
 import { RoomManager } from './rooms.js';
 import { WalletStore } from './store.js';
 import { TicketManager } from './tickets.js';
+import { DepositManager } from './deposits.js';
 
 async function main() {
   const config = loadConfig();
@@ -22,6 +23,7 @@ async function main() {
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
   const tickets = new TicketManager({ client, config, logger });
   const rooms = new RoomManager({ client, config, logger });
+  const deposits = new DepositManager({ client, config, logger, store, tickets });
 
   const healthServer = startHealthServer({
     port: config.port,
@@ -60,7 +62,7 @@ async function main() {
   client.on('error', (error) => logger.error('[discord] Client error:', error));
   client.on(
     Events.InteractionCreate,
-    createInteractionHandler({ store, tickets, rooms, config, logger }),
+    createInteractionHandler({ store, tickets, rooms, deposits, config, logger }),
   );
   client.once(Events.ClientReady, (readyClient) => {
     logger.log(`[discord] Logged in as ${readyClient.user.tag}.`);
