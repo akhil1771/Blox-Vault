@@ -931,7 +931,7 @@ export function ticketExpiredPanel() {
   });
 }
 
-export function depositRequestPanel({ requestId, userId, amount, status, gamepassLink = null }) {
+export function depositRequestPanel({ requestId, reference = null, userId, amount, status, gamepassLink = null, transactionId = null }) {
   const title =
     status === 'completed'
       ? 'Deposit Completed'
@@ -954,10 +954,14 @@ export function depositRequestPanel({ requestId, userId, amount, status, gamepas
   const quote = [
     `**User** · <@${userId}>`,
     `**Amount** · ${moneyCode(amount)}`,
+    ...(reference ? [`**Reference** · ${reference}`] : []),
     `**Status** · ${statusText}`,
   ];
   if (gamepassLink) {
     quote.push(`**Gamepass link** · ${gamepassLink}`);
+  }
+  if (transactionId) {
+    quote.push(`**Transaction** · ${transactionId}`);
   }
 
   const actionRows = [];
@@ -994,13 +998,14 @@ export function depositRequestPanel({ requestId, userId, amount, status, gamepas
   });
 }
 
-export function depositPaymentPanel({ ownerId, amount, gamepassLink, requestId }) {
+export function depositPaymentPanel({ ownerId, amount, gamepassLink, requestId, reference = null }) {
   return basePanel({
     title: 'Robux Deposit',
     quote: [
       `Pay ${moneyCode(amount)} using this gamepass:`,
       String(gamepassLink),
-      'After you pay, click **I Paid**.',
+      ...(reference ? [`**Reference** · ${reference}`] : []),
+      'After you pay, click **I Paid** and enter your Roblox transaction ID.',
     ],
     actionRows: [
       new ActionRowBuilder().addComponents(
@@ -1017,12 +1022,13 @@ export function depositPaymentPanel({ ownerId, amount, gamepassLink, requestId }
   });
 }
 
-export function depositDeclinedPanel({ ownerId, amount, gamepassLink, requestId }) {
+export function depositDeclinedPanel({ ownerId, amount, gamepassLink, requestId, reference = null }) {
   return basePanel({
     title: 'Deposit Declined',
     quote: [
       'The admin could not verify your payment.',
       'Make sure you bought the gamepass, then try again.',
+      ...(reference ? [`**Reference** · ${reference}`] : []),
       ...(gamepassLink ? [String(gamepassLink)] : []),
     ],
     actionRows: [
@@ -1036,11 +1042,13 @@ export function depositDeclinedPanel({ ownerId, amount, gamepassLink, requestId 
   });
 }
 
-export function depositLogPanel({ userId, amount, gamepassLink, adminId }) {
+export function depositLogPanel({ userId, amount, gamepassLink, adminId, reference = null, transactionId = null }) {
   return basePanel({
     title: 'Deposit Completed',
     quote: [
       `<@${userId}> deposited ${moneyCode(amount)}.`,
+      ...(reference ? [`**Reference** · ${reference}`] : []),
+      ...(transactionId ? [`**Transaction** · ${transactionId}`] : []),
       ...(gamepassLink ? [`Gamepass: ${String(gamepassLink)}`] : []),
       `Approved by <@${adminId}>.`,
     ],

@@ -66,6 +66,7 @@ Blackjack and Mines show the server seed when the game ends. If a game expires, 
 - `/blackjack` and `/mines` use buttons. Only the player who started the game can press them.
 - Active blackjack and mines games expire after 5 minutes. If a game expires, the stake is forfeited and the game counts as a loss.
 - Mines uses a 3% house edge on the fair multiplier, rounded down to two decimals. Payouts are rounded down to whole Robux.
+- Limbo uses a 10% house edge on the payout multiplier. Payouts are rounded down to whole Robux.
 
 New wallets start with `STARTING_BALANCE` Robux (default `1000`), so the games work before deposits go live. Set `STARTING_BALANCE=0` if you do not want this.
 
@@ -74,7 +75,8 @@ New wallets start with `STARTING_BALANCE` Robux (default `1000`), so the games w
 - `/deposit` creates a private channel in the **Deposit Tickets** category. If the category does not exist, the bot creates it.
 - Only the depositor and the bot can see the channel. You can also set `STAFF_ROLE_ID` so staff can see tickets.
 - Only the depositor can use the Robux amount menu. Other users get a private "only the owner" reply.
-- The menu shows **Coming Soon** for now.
+- Each deposit gets a unique reference code. The depositor picks an amount, an admin sends a gamepass link for that amount, and the depositor pays and enters their Roblox transaction ID.
+- The admin then approves or declines the deposit in the **deposit-request** channel. Approval credits the wallet, logs to **deposit-logs**, and closes the ticket.
 - The ticket closes when the owner or a staff member clicks **Close Ticket**, or automatically after `TICKET_LIFETIME_MINUTES` (default 15).
 - One open ticket per user. Running `/deposit` again points to the existing ticket.
 

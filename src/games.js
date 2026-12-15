@@ -5,7 +5,7 @@ const defaultRng = { int: (min, max) => randomInt(min, max) };
 export const MAX_BET = 1_000_000_000;
 export const LIMBO_MIN_TARGET = 1.01;
 export const LIMBO_MAX_TARGET = 100;
-export const LIMBO_HOUSE_EDGE = 0.95;
+export const LIMBO_HOUSE_EDGE = 0.9;
 
 export const SLOT_SYMBOLS = Object.freeze([
   Object.freeze({ key: 'cherry', label: 'Cherry', weight: 40, tripleMultiplier: 3 }),

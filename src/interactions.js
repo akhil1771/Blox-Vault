@@ -1862,6 +1862,28 @@ export function createInteractionHandler({
           const raw = interaction.fields.getTextInputValue('amount');
           const amount = Number(String(raw).trim());
           await processDepositAmount(interaction, ownerId, amount, true);
+        } else if (cid.startsWith('deposit:paidmodal:')) {
+          const requestId = cid.split(':')[2] ?? '';
+          const state = deposits ? deposits.get(requestId) : null;
+          if (!state || interaction.user.id !== state.userId) {
+            await replyEphemeral(interaction, errorPanel('Not Your Request', 'Only the depositor can confirm payment.'));
+            return;
+          }
+          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+          const transaction = interaction.fields.getTextInputValue('transaction');
+          try {
+            await deposits.markPaid(requestId, interaction.user, transaction);
+            await interaction.editReply({
+              components: [basePanel({ title: 'Payment Submitted', quote: ['Your payment is being verified by an admin.'] })],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
+          } catch (error) {
+            logger.warn(`[interactions] markPaid failed: ${error.message}`);
+            await interaction.editReply({
+              components: [errorPanel('Failed', 'Could not submit payment. Please try again.')],
+              flags: V2_EPHEMERAL_FLAGS,
+            });
+          }
         } else if (cid.startsWith('deposit:linkmodal:')) {
           const requestId = cid.split(':')[2] ?? '';
           if (!isAdmin(interaction, config.staffRoleId)) {
@@ -1917,16 +1939,20 @@ export function createInteractionHandler({
             await replyEphemeral(interaction, errorPanel('Not Your Request', 'Only the depositor can confirm payment.'));
             return;
           }
-          await interaction.deferUpdate();
-          try {
-            await deposits.markPaid(requestId, interaction.user);
-            await interaction.followUp({
-              components: [basePanel({ title: 'Payment Submitted', quote: ['Your payment is being verified by an admin.'] })],
-              flags: V2_EPHEMERAL_FLAGS,
-            });
-          } catch (error) {
-            logger.warn(`[interactions] markPaid failed: ${error.message}`);
-          }
+          const modal = new ModalBuilder()
+            .setCustomId(`deposit:paidmodal:${requestId}`)
+            .setTitle('Confirm Payment')
+            .addComponents(
+              new ActionRowBuilder().addComponents(
+                new TextInputBuilder()
+                  .setCustomId('transaction')
+                  .setLabel('Roblox transaction ID or username')
+                  .setStyle(TextInputStyle.Short)
+                  .setRequired(true)
+                  .setMaxLength(100),
+              ),
+            );
+          await interaction.showModal(modal);
           return;
         }
 

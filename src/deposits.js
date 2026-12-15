@@ -9,6 +9,10 @@ function newRequestId() {
   return `dep_${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
 }
 
+function newReference() {
+  return `DV-${randomBytes(4).toString('hex').toUpperCase()}`;
+}
+
 export class DepositManager {
   #client;
   #logger;
@@ -108,15 +112,29 @@ export class DepositManager {
     const message = await this.#fetchMessage(channel, state.requestMessageId);
     const panel = depositRequestPanel({
       requestId: state.id,
+      reference: state.reference,
       userId: state.userId,
       amount: state.amount,
       status: state.status,
       gamepassLink: state.gamepassLink,
+      transactionId: state.transactionId,
     });
     if (message) {
-      await message
+      const edited = await message
         .edit({ components: [panel], flags: 32768 })
-        .catch((error) => this.#logger.warn(`[deposits] Could not edit request message: ${error.message}`));
+        .catch((error) => {
+          this.#logger.warn(`[deposits] Could not edit request message: ${error.message}`);
+          return null;
+        });
+      if (!edited) {
+        const sent = await channel.send({ components: [panel], flags: 32768 }).catch((error) => {
+          this.#logger.warn(`[deposits] Could not send request message: ${error.message}`);
+          return null;
+        });
+        if (sent) {
+          state.requestMessageId = sent.id;
+        }
+      }
     } else {
       const sent = await channel.send({ components: [panel], flags: 32768 }).catch((error) => {
         this.#logger.warn(`[deposits] Could not send request message: ${error.message}`);
@@ -134,11 +152,13 @@ export class DepositManager {
       const id = newRequestId();
       const state = {
         id,
+        reference: newReference(),
         ticketChannelId: ticketChannel.id,
         userId: user.id,
         amount,
         status: 'pending_link',
         gamepassLink: null,
+        transactionId: null,
         requestChannelId: requestChannel.id,
         requestMessageId: null,
         createdAt: Date.now(),
@@ -147,10 +167,12 @@ export class DepositManager {
 
       const panel = depositRequestPanel({
         requestId: id,
+        reference: state.reference,
         userId: user.id,
         amount,
         status: 'pending_link',
         gamepassLink: null,
+        transactionId: null,
       });
       const message = await requestChannel.send({ components: [panel], flags: 32768 }).catch(() => null);
       if (message) {
@@ -181,6 +203,7 @@ export class DepositManager {
           amount: state.amount,
           gamepassLink: cleanLink,
           requestId: state.id,
+          reference: state.reference,
         });
         await ticketChannel.send({ components: [panel], flags: 32768 }).catch((error) => {
           this.#logger.warn(`[deposits] Could not send payment panel: ${error.message}`);
@@ -192,7 +215,7 @@ export class DepositManager {
     });
   }
 
-  async markPaid(requestId, user) {
+  async markPaid(requestId, user, transactionId = null) {
     return this.#exclusive(async () => {
       const state = this.#requests.get(requestId);
       if (!state) {
@@ -204,6 +227,7 @@ export class DepositManager {
       if (state.status !== 'awaiting_payment') {
         return state;
       }
+      state.transactionId = transactionId ? String(transactionId).trim() : null;
       state.status = 'verifying';
       await this.#editRequestMessage(state);
 
@@ -251,6 +275,8 @@ export class DepositManager {
           amount: state.amount,
           gamepassLink: state.gamepassLink,
           adminId: admin.id,
+          reference: state.reference,
+          transactionId: state.transactionId,
         });
         await resolvedLog.send({ components: [panel], flags: 32768 }).catch(() => {});
       }
@@ -283,6 +309,7 @@ export class DepositManager {
           amount: state.amount,
           gamepassLink: state.gamepassLink,
           requestId: state.id,
+          reference: state.reference,
         });
         await ticketChannel.send({ components: [panel], flags: 32768 }).catch(() => {});
       }
