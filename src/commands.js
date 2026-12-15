@@ -63,6 +63,23 @@ export const commandData = [
     .setName('slots')
     .setDescription('Spin the slot machine and bet Robux.')
     .addIntegerOption(amountOption),
+
+  new SlashCommandBuilder()
+    .setName('blackjack')
+    .setDescription('Play blackjack against the dealer. Blackjack pays 3:2.')
+    .addIntegerOption(amountOption),
+
+  new SlashCommandBuilder()
+    .setName('mines')
+    .setDescription('Reveal safe tiles on a 5x5 grid and cash out anytime.')
+    .addIntegerOption(amountOption)
+    .addIntegerOption((option) =>
+      option
+        .setName('mines')
+        .setDescription('Number of mines from 1 to 24 (default 3)')
+        .setMinValue(1)
+        .setMaxValue(24),
+    ),
 ].map((command) => command.toJSON());
 
 export async function registerCommands(config, logger = console) {

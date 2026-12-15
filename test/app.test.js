@@ -10,15 +10,23 @@ import { parseTicketTopic } from '../src/tickets.js';
 import {
   BRAND_COLOR,
   DEPOSIT_AMOUNTS,
+  LOSS_COLOR,
+  WIN_COLOR,
   basePanel,
+  blackjackPanel,
   depositExistingPanel,
   depositOpenedPanel,
   depositSelectRow,
   depositSoonPanel,
   depositTicketPanel,
   errorPanel,
+  expiredGamePanel,
+  formatMultiplier,
   formatRobux,
+  gameAnimationPanel,
   gameResultPanel,
+  minesActivePanel,
+  minesResultPanel,
   ticketCloseRow,
   ticketClosedPanel,
   ticketExpiredPanel,
@@ -41,6 +49,26 @@ function panelText(panel) {
     .map((component) => component.content)
     .join('\n');
 }
+
+function countComponents(node) {
+  if (Array.isArray(node)) {
+    return node.reduce((sum, item) => sum + countComponents(item), 0);
+  }
+  if (!node || typeof node !== 'object') {
+    return 0;
+  }
+  const self = typeof node.type === 'number' ? 1 : 0;
+  return self + countComponents(node.components ?? []);
+}
+
+function buttonsIn(panel) {
+  return panel
+    .toJSON()
+    .components.filter((component) => component.type === 1)
+    .flatMap((row) => row.components);
+}
+
+const card = (rank, suit) => ({ rank, suit });
 
 function makeCommandInteraction(commandName, options = {}) {
   return {
@@ -99,9 +127,34 @@ test('config applies defaults and rejects missing or malformed values', () => {
 
 test('all requested slash commands are registered', () => {
   const names = commandData.map((command) => command.name);
-  for (const expected of ['wallet', 'deposit', 'coinflip', 'limbo', 'dice', 'slots']) {
+  for (const expected of [
+    'wallet',
+    'deposit',
+    'coinflip',
+    'limbo',
+    'dice',
+    'slots',
+    'blackjack',
+    'mines',
+  ]) {
     assert.ok(names.includes(expected), `missing /${expected}`);
   }
+
+  const blackjack = commandData.find((command) => command.name === 'blackjack');
+  assert.deepEqual(
+    blackjack.options.map((option) => option.name),
+    ['amount'],
+  );
+
+  const mines = commandData.find((command) => command.name === 'mines');
+  assert.deepEqual(
+    mines.options.map((option) => option.name),
+    ['amount', 'mines'],
+  );
+  const mineOption = mines.options.find((option) => option.name === 'mines');
+  assert.equal(mineOption.min_value, 1);
+  assert.equal(mineOption.max_value, 24);
+  assert.notEqual(mineOption.required, true);
 
   const coinflip = commandData.find((command) => command.name === 'coinflip');
   assert.deepEqual(
@@ -212,6 +265,12 @@ test('every UI panel is a purple Components V2 card with no emoji', () => {
     ticketPrivatePanel(ownerId),
     ticketClosedPanel(),
     ticketExpiredPanel(),
+    gameAnimationPanel({
+      title: 'Limbo',
+      quote: ['**Rolling** · 2.00×', 'Target · 2.00×'],
+      fields: [{ label: 'Target', value: '**2.00×**' }],
+      amount: 100,
+    }),
   ];
 
   for (const panel of panels) {
@@ -230,7 +289,7 @@ test('every UI panel is a purple Components V2 card with no emoji', () => {
   assert.equal(button.style, ButtonStyle.Secondary);
 });
 
-test('deferred command replies set the V2 flag on the final edit, not on the defer', async () => {
+test('deferred replies show animation frames before the final green or red result', async () => {
   const wallet = { balance: 1000, totalWagered: 0, totalWon: 0, gamesPlayed: 0, wins: 0 };
   const handler = createInteractionHandler({
     store: {
@@ -248,7 +307,7 @@ test('deferred command replies set the V2 flag on the final edit, not on the def
         existing: false,
       }),
     },
-    config: { staffRoleId: null },
+    config: { staffRoleId: null, animationDelayMs: 0 },
     logger: silentLogger,
   });
 
@@ -276,10 +335,152 @@ test('deferred command replies set the V2 flag on the final edit, not on the def
   const gameInteraction = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
   await handler(gameInteraction);
   assert.deepEqual(gameInteraction.calls[0], { method: 'deferReply', payload: {} });
-  assert.equal(gameInteraction.calls[1].method, 'editReply');
-  assert.equal(gameInteraction.calls[1].payload.flags, MessageFlags.IsComponentsV2);
-  assert.equal(gameInteraction.calls[1].payload.components[0].toJSON().type, 17);
-  assert.match(panelText(gameInteraction.calls[1].payload.components[0]), /Coinflip/);
+  const gameEdits = gameInteraction.calls.slice(1);
+  assert.equal(gameEdits.length, 4);
+  assert.ok(gameEdits.every((call) => call.method === 'editReply'));
+  assert.ok(gameEdits.every((call) => call.payload.flags === MessageFlags.IsComponentsV2));
+  assert.match(panelText(gameEdits[0].payload.components[0]), /Flipping/);
+  assert.ok(
+    [WIN_COLOR, LOSS_COLOR].includes(gameEdits[3].payload.components[0].toJSON().accent_color),
+  );
+  assert.match(panelText(gameEdits[3].payload.components[0]), /Outcome/);
+
+  const limboInteraction = makeCommandInteraction('limbo', { amount: 100, target: 2 });
+  await handler(limboInteraction);
+  assert.deepEqual(limboInteraction.calls[0], { method: 'deferReply', payload: {} });
+  const limboEdits = limboInteraction.calls.slice(1);
+  assert.equal(limboEdits.length, 4);
+  assert.ok(limboEdits.every((call) => call.payload.flags === MessageFlags.IsComponentsV2));
+  assert.match(panelText(limboEdits[0].payload.components[0]), /Rolling/);
+  assert.match(panelText(limboEdits[3].payload.components[0]), /You aimed for/);
+  assert.ok(
+    [WIN_COLOR, LOSS_COLOR].includes(limboEdits[3].payload.components[0].toJSON().accent_color),
+  );
+});
+
+test('game results use green for wins, red for losses, and purple for pushes', () => {
+  assert.equal(formatMultiplier(2), '2.00×');
+  assert.equal(WIN_COLOR, 0x22c55e);
+  assert.equal(LOSS_COLOR, 0xef4444);
+
+  const result = (outcome) =>
+    gameResultPanel({
+      title: 'Dice',
+      quote: ['You picked **4** and rolled **4**.'],
+      fields: [{ label: 'Your pick', value: '**4**' }],
+      amount: 100,
+      payout: 600,
+      balance: 1500,
+      outcome,
+    }).toJSON();
+  assert.equal(result('win').accent_color, WIN_COLOR);
+  assert.equal(result('loss').accent_color, LOSS_COLOR);
+  assert.equal(result('push').accent_color, BRAND_COLOR);
+
+  const player = [card('10', 'Spades'), card('7', 'Hearts')];
+  const dealer = [card('9', 'Clubs'), card('8', 'Diamonds')];
+  const blackjack = (overrides = {}) =>
+    blackjackPanel({
+      gameId: 'bj_1',
+      ownerId: '123456789012345678',
+      amount: 100,
+      player,
+      dealer,
+      expiresAt: 1_800_000_000_000,
+      ...overrides,
+    });
+
+  const activeBlackjack = blackjack();
+  assert.equal(activeBlackjack.toJSON().accent_color, BRAND_COLOR);
+  assert.deepEqual(
+    buttonsIn(activeBlackjack).map((button) => button.label),
+    ['Hit', 'Stand'],
+  );
+  assert.equal(buttonsIn(activeBlackjack)[0].custom_id, 'blackjack:hit:bj_1');
+  assert.equal(buttonsIn(activeBlackjack)[1].custom_id, 'blackjack:stand:bj_1');
+  assert.match(panelText(activeBlackjack), /10 of Spades \+ 7 of Hearts/);
+  assert.match(panelText(activeBlackjack), /9 of Clubs \+ Hidden/);
+
+  const wonBlackjack = blackjack({
+    revealDealer: true,
+    outcome: 'win',
+    payout: 200,
+    balance: 1100,
+    quote: ['You win. The dealer busted.'],
+  });
+  assert.equal(wonBlackjack.toJSON().accent_color, WIN_COLOR);
+  assert.equal(buttonsIn(wonBlackjack).length, 0);
+  assert.match(panelText(wonBlackjack), /9 of Clubs \+ 8 of Diamonds/);
+  assert.equal(
+    blackjack({ outcome: 'loss', payout: 0, balance: 900 }).toJSON().accent_color,
+    LOSS_COLOR,
+  );
+  assert.equal(
+    blackjack({ outcome: 'push', payout: 100, balance: 1000 }).toJSON().accent_color,
+    BRAND_COLOR,
+  );
+
+  const activeMines = minesActivePanel({
+    gameId: 'ms_1',
+    ownerId: '123456789012345678',
+    amount: 100,
+    mineCount: 3,
+    revealed: [],
+    safePicks: 0,
+    multiplier: 1,
+    cashoutValue: 100,
+    expiresAt: 1_800_000_000_000,
+  });
+  const activeMinesJson = activeMines.toJSON();
+  assert.equal(activeMinesJson.accent_color, BRAND_COLOR);
+  assert.ok(countComponents(activeMinesJson) <= 40);
+  const mineButtons = buttonsIn(activeMines);
+  assert.equal(mineButtons.length, 26);
+  assert.equal(mineButtons[0].custom_id, 'mines:reveal:ms_1:0');
+  const cashout = mineButtons.find((button) => button.custom_id === 'mines:cashout:ms_1');
+  assert.equal(cashout.label, 'Cash Out');
+  assert.equal(cashout.disabled, true);
+
+  const wonMines = minesResultPanel({
+    amount: 100,
+    mineCount: 3,
+    revealed: [1, 3],
+    mines: new Set([0, 2, 4]),
+    outcome: 'win',
+    payout: 125,
+    balance: 1025,
+    safePicks: 2,
+    multiplier: 1.25,
+    quote: ['You cashed out.'],
+  });
+  assert.equal(wonMines.toJSON().accent_color, WIN_COLOR);
+  assert.equal(buttonsIn(wonMines).length, 25);
+  assert.ok(buttonsIn(wonMines).every((button) => button.disabled === true));
+  assert.ok(buttonsIn(wonMines).every((button) => button.label !== 'Mine'));
+
+  const lostMines = minesResultPanel({
+    amount: 100,
+    mineCount: 3,
+    revealed: [1],
+    mines: new Set([0, 2, 4]),
+    outcome: 'loss',
+    payout: 0,
+    balance: 900,
+    safePicks: 1,
+    multiplier: 0,
+    quote: ['You hit a mine on tile **1**.'],
+  });
+  assert.equal(lostMines.toJSON().accent_color, LOSS_COLOR);
+  assert.equal(buttonsIn(lostMines).filter((button) => button.label === 'Mine').length, 3);
+  assert.equal(
+    buttonsIn(lostMines).filter((button) => button.style === ButtonStyle.Danger).length,
+    3,
+  );
+  assert.equal(expiredGamePanel('Mines').toJSON().accent_color, LOSS_COLOR);
+
+  for (const panel of [activeBlackjack, wonBlackjack, activeMines, wonMines, lostMines]) {
+    assert.doesNotMatch(JSON.stringify(panel.toJSON()), EMOJI_PATTERN);
+  }
 });
 
 test('ticket topics parse owner and expiry, and ignore other topics', () => {

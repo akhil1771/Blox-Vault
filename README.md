@@ -1,6 +1,6 @@
 # Blox Vault
 
-A Discord gambling and Robux wallet bot. It has slash commands, clean purple panels with no emoji, private deposit tickets, and a persistent wallet.
+A Discord gambling and Robux wallet bot. It has eight slash games, animated results, clean panels with no emoji, private deposit tickets, and a persistent wallet. Winning results use a green accent line, losing results use a red accent line, and pushes use purple.
 
 ## Commands
 
@@ -12,8 +12,19 @@ A Discord gambling and Robux wallet bot. It has slash commands, clean purple pan
 | `/limbo amount [target]` | Pick a target from `1.01x` to `100x` (default `2x`). A win pays your bet x target. |
 | `/dice amount guess` | Guess a roll from 1 to 6. An exact match pays 6x. |
 | `/slots amount` | Spin three reels. Three of a kind pays 3x to 50x. Two matching symbols return your bet. |
+| `/blackjack amount` | Play against the dealer. Hit or stand using the buttons. A win pays 2x, blackjack pays 3:2, and a push returns your stake. The dealer stands on 17 or higher. |
+| `/mines amount [mines]` | Play on a 5x5 grid with 1 to 24 mines (default 3). Reveal safe tiles, then cash out. Each safe tile raises the multiplier. A mine loses the stake. |
 
 Payouts include your stake. All amounts are whole Robux.
+
+## Game feedback
+
+- Result colors: green for a win, red for a loss, and purple for a push.
+- `/limbo` counts up the multiplier over several frames before it shows the result.
+- `/coinflip`, `/dice`, and `/slots` show spinning frames before the result.
+- `/blackjack` and `/mines` use buttons. Only the player who started the game can press them.
+- Active blackjack and mines games expire after 5 minutes. If a game expires, the stake is forfeited and the game counts as a loss.
+- Mines uses a 3% house edge on the fair multiplier, rounded down to two decimals. Payouts are rounded down to whole Robux.
 
 New wallets start with `STARTING_BALANCE` Robux (default `1000`), so the games work before deposits go live. Set `STARTING_BALANCE=0` if you do not want this.
 
@@ -109,8 +120,8 @@ npm test
 | --- | --- |
 | `src/index.js` | Starts the bot, health server, and command registration. |
 | `src/commands.js` | Slash command definitions and registration. |
-| `src/interactions.js` | Command, deposit menu, and ticket button handlers. |
-| `src/games.js` | Coinflip, limbo, dice, and slots logic. |
+| `src/interactions.js` | Command handlers, game animations, game buttons, deposit menu, and ticket close button. |
+| `src/games.js` | Coinflip, limbo, dice, slots, blackjack, and mines logic. |
 | `src/store.js` | Wallet storage in PostgreSQL or a local JSON file. |
 | `src/tickets.js` | Private deposit ticket creation, expiry, and cleanup. |
 | `src/ui.js` | Purple panels, menus, and buttons. |
