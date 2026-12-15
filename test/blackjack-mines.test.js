@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ButtonStyle, MessageFlags } from 'discord.js';
 import { createInteractionHandler } from '../src/interactions.js';
+import { roomFeeForBet } from '../src/rooms.js';
 import { BRAND_COLOR, LOSS_COLOR, WIN_COLOR } from '../src/ui.js';
 
 const silentLogger = { log() {}, warn() {}, error() {} };
@@ -59,12 +60,71 @@ function createStore(initialBalance = 1000) {
   };
 }
 
+function makeRoomsStub() {
+  const channel = {
+    id: '900000000000000009',
+    sent: [],
+    async send(payload) {
+      const message = {
+        payloads: [payload],
+        edits: [],
+        async edit(editPayload) {
+          message.edits.push(editPayload);
+          return message;
+        },
+      };
+      channel.sent.push(message);
+      return message;
+    },
+  };
+  const state = { owned: null, completed: [], closed: [], single: null };
+  const rooms = {
+    channel,
+    state,
+    async preview(guildId, ownerId, amount) {
+      return { room: state.owned, fee: state.owned ? 0 : roomFeeForBet(amount) };
+    },
+    async findOwnedRoom() {
+      return state.owned;
+    },
+    async ensureRoom(guild, user, amount) {
+      if (state.owned) {
+        return { room: state.owned, created: false, fee: 0 };
+      }
+      const room = {
+        channelId: channel.id,
+        guildId: guild.id,
+        ownerId: user.id,
+        plan: 'single',
+        expiresAt: Date.now() + 600_000,
+        gamesLeft: 1,
+        members: new Set(),
+      };
+      state.single = room;
+      return { room, created: true, fee: roomFeeForBet(amount) };
+    },
+    async getChannel() {
+      return channel;
+    },
+    async completeGame(roomId) {
+      state.completed.push(roomId);
+      if (state.owned?.plan === 'games') {
+        state.owned.gamesLeft -= 1;
+      }
+    },
+    async closeRoom(room) {
+      state.closed.push(room.channelId);
+    },
+  };
+  return rooms;
+}
+
 function makeCommandInteraction(commandName, options = {}) {
   return {
     commandName,
     guildId: '900000000000000002',
     guild: { id: '900000000000000002' },
-    user: { id: '111111111111111111' },
+    user: { id: '111111111111111111', username: 'Test User' },
     deferred: false,
     replied: false,
     calls: [],
@@ -99,12 +159,16 @@ function makeCommandInteraction(commandName, options = {}) {
 function makeButtonInteraction(customId, userId) {
   return {
     customId,
-    user: { id: userId },
+    guildId: '900000000000000002',
+    guild: { id: '900000000000000002' },
+    client: { user: { id: '999999999999999999' } },
+    user: { id: userId, username: 'Test User' },
     deferred: false,
     replied: false,
     calls: [],
     isChatInputCommand: () => false,
     isStringSelectMenu: () => false,
+    isUserSelectMenu: () => false,
     isButton: () => true,
     isMessageComponent: () => true,
     isRepliable: () => true,
@@ -129,6 +193,22 @@ function makeButtonInteraction(customId, userId) {
   };
 }
 
+async function confirmBet(handler, start, rooms, client = { user: { id: '999999999999999999' } }) {
+  const confirmation = start.calls[1].payload.components[0];
+  const confirmButton = buttonsIn(confirmation).find((button) => button.label === 'Confirm Bet');
+  assert.ok(confirmButton, 'missing Confirm Bet button');
+  const confirm = makeButtonInteraction(confirmButton.custom_id, '111111111111111111');
+  confirm.client = client;
+  await handler(confirm);
+  assert.equal(confirm.calls[0].method, 'deferUpdate');
+  assert.equal(confirm.calls[1].method, 'editReply');
+  assert.equal(confirm.calls[1].payload.flags, MessageFlags.IsComponentsV2);
+  assert.match(panelText(confirm.calls[1].payload.components[0]), /Game Started/);
+  const gameMessage = rooms.channel.sent.at(-1);
+  assert.ok(gameMessage, 'game panel was not sent to the room');
+  return { confirm, gamePanel: gameMessage.payloads[0].components[0], gameMessage };
+}
+
 function controlledBlackjack({ player, dealer, deck = [] }) {
   return {
     amount: 100,
@@ -148,9 +228,11 @@ function controlledBlackjack({ player, dealer, deck = [] }) {
 
 test('blackjack locks buttons to the owner, busts on hit, and shows a red loss', async () => {
   const store = createStore(1000);
+  const rooms = makeRoomsStub();
   const handler = createInteractionHandler({
     store,
     tickets: {},
+    rooms,
     config: { staffRoleId: null, animationDelayMs: 0 },
     logger: silentLogger,
     startBlackjack: () =>
@@ -165,7 +247,11 @@ test('blackjack locks buttons to the owner, busts on hit, and shows a red loss',
   await handler(start);
   assert.deepEqual(start.calls[0], { method: 'deferReply', payload: {} });
   assert.equal(start.calls[1].payload.flags, MessageFlags.IsComponentsV2);
-  const active = start.calls[1].payload.components[0];
+  assert.match(panelText(start.calls[1].payload.components[0]), /Confirm Bet/);
+  assert.match(panelText(start.calls[1].payload.components[0]), /R\$ 110/);
+  assert.equal(store.state.wallet.balance, 1000);
+
+  const { gamePanel: active } = await confirmBet(handler, start, rooms);
   assert.equal(active.toJSON().accent_color, BRAND_COLOR);
   assert.match(panelText(active), /# Blackjack/);
   assert.match(panelText(active), /10 of Spades \+ 6 of Hearts/);
@@ -173,7 +259,7 @@ test('blackjack locks buttons to the owner, busts on hit, and shows a red loss',
   const standButton = buttonsIn(active).find((button) => button.label === 'Stand');
   assert.ok(hitButton);
   assert.ok(standButton);
-  assert.equal(store.state.wallet.balance, 900);
+  assert.equal(store.state.wallet.balance, 890);
   assert.equal(store.state.wallet.gamesPlayed, 1);
   assert.equal(store.state.wallet.totalWagered, 100);
 
@@ -182,7 +268,7 @@ test('blackjack locks buttons to the owner, busts on hit, and shows a red loss',
   assert.equal(intruder.calls[0].method, 'reply');
   assert.equal(intruder.calls[0].payload.flags, EPHEMERAL_FLAGS);
   assert.match(panelText(intruder.calls[0].payload.components[0]), /Not Your Game/);
-  assert.equal(store.state.wallet.balance, 900);
+  assert.equal(store.state.wallet.balance, 890);
 
   const hit = makeButtonInteraction(hitButton.custom_id, '111111111111111111');
   await handler(hit);
@@ -194,8 +280,9 @@ test('blackjack locks buttons to the owner, busts on hit, and shows a red loss',
   assert.match(panelText(finalPanel), /busted with \*\*25\*\*/);
   assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Loss/);
   assert.equal(buttonsIn(finalPanel).length, 0);
-  assert.equal(store.state.wallet.balance, 900);
+  assert.equal(store.state.wallet.balance, 890);
   assert.equal(store.state.wallet.wins, 0);
+  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
 
   const again = makeButtonInteraction(hitButton.custom_id, '111111111111111111');
   await handler(again);
@@ -205,9 +292,11 @@ test('blackjack locks buttons to the owner, busts on hit, and shows a red loss',
 
 test('blackjack stand pays a win and natural blackjack pays 3:2', async () => {
   const store = createStore(1000);
+  const rooms = makeRoomsStub();
   const handler = createInteractionHandler({
     store,
     tickets: {},
+    rooms,
     config: { staffRoleId: null, animationDelayMs: 0 },
     logger: silentLogger,
     startBlackjack: () =>
@@ -220,7 +309,7 @@ test('blackjack stand pays a win and natural blackjack pays 3:2', async () => {
 
   const start = makeCommandInteraction('blackjack', { amount: 100 });
   await handler(start);
-  const active = start.calls[1].payload.components[0];
+  const { gamePanel: active } = await confirmBet(handler, start, rooms);
   const standButton = buttonsIn(active).find((button) => button.label === 'Stand');
   const stand = makeButtonInteraction(standButton.custom_id, '111111111111111111');
   await handler(stand);
@@ -229,14 +318,17 @@ test('blackjack stand pays a win and natural blackjack pays 3:2', async () => {
   assert.equal(finalPanel.toJSON().accent_color, WIN_COLOR);
   assert.match(panelText(finalPanel), /The dealer busted with \*\*25\*\*/);
   assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Win · \*\*\+R\$ 100\*\* profit/);
-  assert.equal(store.state.wallet.balance, 1100);
+  assert.equal(store.state.wallet.balance, 1090);
   assert.equal(store.state.wallet.wins, 1);
   assert.equal(store.state.wallet.totalWon, 100);
+  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
 
   const naturalStore = createStore(1000);
+  const naturalRooms = makeRoomsStub();
   const naturalHandler = createInteractionHandler({
     store: naturalStore,
     tickets: {},
+    rooms: naturalRooms,
     config: { staffRoleId: null, animationDelayMs: 0 },
     logger: silentLogger,
     startBlackjack: () => ({
@@ -257,22 +349,29 @@ test('blackjack stand pays a win and natural blackjack pays 3:2', async () => {
   const naturalStart = makeCommandInteraction('blackjack', { amount: 100 });
   await naturalHandler(naturalStart);
   assert.equal(naturalStart.calls.length, 2);
-  const naturalPanel = naturalStart.calls[1].payload.components[0];
+  const { gamePanel: naturalPanel } = await confirmBet(
+    naturalHandler,
+    naturalStart,
+    naturalRooms,
+  );
   assert.equal(naturalPanel.toJSON().accent_color, WIN_COLOR);
   assert.match(panelText(naturalPanel), /pay 3:2/);
   assert.match(panelText(naturalPanel), /R\$ 250/);
   assert.equal(buttonsIn(naturalPanel).length, 0);
-  assert.equal(naturalStore.state.wallet.balance, 1150);
+  assert.equal(naturalStore.state.wallet.balance, 1140);
   assert.equal(naturalStore.state.wallet.gamesPlayed, 1);
   assert.equal(naturalStore.state.wallet.wins, 1);
   assert.equal(naturalStore.state.wallet.totalWon, 150);
+  assert.deepEqual(naturalRooms.state.completed, [naturalRooms.channel.id]);
 });
 
 test('mines reveals safe tiles, cashes out, and shows a green win', async () => {
   const store = createStore(1000);
+  const rooms = makeRoomsStub();
   const handler = createInteractionHandler({
     store,
     tickets: {},
+    rooms,
     config: { staffRoleId: null, animationDelayMs: 0 },
     logger: silentLogger,
     placeMines: () => new Set([0, 2, 4]),
@@ -282,7 +381,8 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   await handler(start);
   assert.deepEqual(start.calls[0], { method: 'deferReply', payload: {} });
   assert.equal(start.calls[1].payload.flags, MessageFlags.IsComponentsV2);
-  const active = start.calls[1].payload.components[0];
+  assert.match(panelText(start.calls[1].payload.components[0]), /Confirm Bet/);
+  const { gamePanel: active } = await confirmBet(handler, start, rooms);
   const activeJson = active.toJSON();
   assert.equal(activeJson.accent_color, BRAND_COLOR);
   assert.ok(countComponents(activeJson) <= 40);
@@ -299,7 +399,7 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   const cashoutButton = startButtons.find((button) => button.label === 'Cash Out');
   assert.ok(cashoutButton);
   assert.equal(cashoutButton.disabled, true);
-  assert.equal(store.state.wallet.balance, 900);
+  assert.equal(store.state.wallet.balance, 890);
   assert.equal(store.state.wallet.gamesPlayed, 1);
   assert.equal(store.state.wallet.totalWagered, 100);
 
@@ -308,7 +408,7 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   assert.equal(intruder.calls[0].method, 'reply');
   assert.equal(intruder.calls[0].payload.flags, EPHEMERAL_FLAGS);
   assert.match(panelText(intruder.calls[0].payload.components[0]), /Not Your Game/);
-  assert.equal(store.state.wallet.balance, 900);
+  assert.equal(store.state.wallet.balance, 890);
 
   const firstReveal = makeButtonInteraction(tileButton.custom_id, '111111111111111111');
   await handler(firstReveal);
@@ -326,7 +426,7 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   const enabledCashout = afterOneButtons.find((button) => button.custom_id === `mines:cashout:${gameId}`);
   assert.equal(enabledCashout.label, 'Cash Out · R$ 110');
   assert.notEqual(enabledCashout.disabled, true);
-  assert.equal(store.state.wallet.balance, 900);
+  assert.equal(store.state.wallet.balance, 890);
 
   const secondReveal = makeButtonInteraction(`mines:reveal:${gameId}:3`, '111111111111111111');
   await handler(secondReveal);
@@ -344,14 +444,15 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
   assert.match(panelText(finalPanel), /cashed out after \*\*2\*\* safe picks at \*\*1\.25×\*\*/);
   assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Win · \*\*\+R\$ 25\*\* profit/);
   assert.match(panelText(finalPanel), /\*\*Payout\*\* · `R\$ 125`/);
-  assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 1,025\*\*/);
+  assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 1,015\*\*/);
   assert.equal(buttonsIn(finalPanel).length, 25);
   assert.ok(buttonsIn(finalPanel).every((button) => button.disabled === true));
   assert.ok(buttonsIn(finalPanel).every((button) => button.label !== 'Mine'));
-  assert.equal(store.state.wallet.balance, 1025);
+  assert.equal(store.state.wallet.balance, 1015);
   assert.equal(store.state.wallet.gamesPlayed, 1);
   assert.equal(store.state.wallet.wins, 1);
   assert.equal(store.state.wallet.totalWon, 25);
+  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
 
   const again = makeButtonInteraction(`mines:cashout:${gameId}`, '111111111111111111');
   await handler(again);
@@ -361,9 +462,11 @@ test('mines reveals safe tiles, cashes out, and shows a green win', async () => 
 
 test('mines shows mines in red and a red loss when a tile is a mine', async () => {
   const store = createStore(1000);
+  const rooms = makeRoomsStub();
   const handler = createInteractionHandler({
     store,
     tickets: {},
+    rooms,
     config: { staffRoleId: null, animationDelayMs: 0 },
     logger: silentLogger,
     placeMines: () => new Set([0, 2, 4]),
@@ -371,7 +474,7 @@ test('mines shows mines in red and a red loss when a tile is a mine', async () =
 
   const start = makeCommandInteraction('mines', { amount: 100, mines: 3 });
   await handler(start);
-  const active = start.calls[1].payload.components[0];
+  const { gamePanel: active } = await confirmBet(handler, start, rooms);
   const tileButton = buttonsIn(active).find((button) => button.custom_id.endsWith(':2'));
   const gameId = tileButton.custom_id.split(':')[2];
 
@@ -383,13 +486,14 @@ test('mines shows mines in red and a red loss when a tile is a mine', async () =
   assert.match(panelText(finalPanel), /hit a mine on tile \*\*3\*\* after \*\*0\*\* safe picks/);
   assert.match(panelText(finalPanel), /\*\*Outcome\*\* · Loss · \*\*-R\$ 100\*\*/);
   assert.match(panelText(finalPanel), /\*\*Payout\*\* · `R\$ 0`/);
-  assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 900\*\*/);
+  assert.match(panelText(finalPanel), /\*\*New balance\*\* · \*\*R\$ 890\*\*/);
   const finalButtons = buttonsIn(finalPanel);
   assert.equal(finalButtons.length, 25);
   assert.ok(finalButtons.every((button) => button.disabled === true));
   assert.equal(finalButtons.filter((button) => button.label === 'Mine').length, 3);
   assert.equal(finalButtons.filter((button) => button.style === ButtonStyle.Danger).length, 3);
-  assert.equal(store.state.wallet.balance, 900);
+  assert.equal(store.state.wallet.balance, 890);
   assert.equal(store.state.wallet.gamesPlayed, 1);
   assert.equal(store.state.wallet.wins, 0);
+  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
 });

@@ -1,13 +1,14 @@
 # Blox Vault
 
-A Discord gambling and Robux wallet bot. It has eight slash games, animated results, clean panels with no emoji, private deposit tickets, and a persistent wallet. Winning results use a green accent line, losing results use a red accent line, and pushes use purple.
+A Discord gambling and Robux wallet bot. It has eight slash games, animated results, clean panels with no emoji, private deposit tickets, private gambling rooms, a bet confirmation step, and a persistent wallet. Winning results use a green accent line, losing results use a red accent line, and pushes use purple.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/wallet` | Shows your wallet: balance, games played, wins, win rate, total wagered, and total winnings. Everyone in the channel can see the reply. |
+| `/wallet` | Shows your profile picture, name, balance, games played, wins, win rate, total wagered, and total winnings. It also has **Deposit** and **My Room** buttons. Everyone in the channel can see the reply. |
 | `/deposit` | Opens a private ticket channel for you. You pick a Robux amount from the menu and the bot replies that deposits are coming soon. |
+| `/room` | Opens your private room panel. If you do not own a room, it shows room plans to buy. If you own a room, it shows **Add Member**, **Remove Member**, and **Close Room** in a dropdown. |
 | `/coinflip amount choice` | Flip a coin. Pick `heads` or `tails`. A win pays 2x. |
 | `/limbo amount [target]` | Pick a target from `1.01x` to `100x` (default `2x`). A win pays your bet x target. |
 | `/dice amount guess` | Guess a roll from 1 to 6. An exact match pays 6x. |
@@ -16,6 +17,21 @@ A Discord gambling and Robux wallet bot. It has eight slash games, animated resu
 | `/mines amount [mines]` | Play on a 5x5 grid with 1 to 24 mines (default 3). Reveal safe tiles, then cash out. Each safe tile raises the multiplier. A mine loses the stake. |
 
 Payouts include your stake. All amounts are whole Robux.
+
+## Bet confirmation and private rooms
+
+- Every game command first shows a **Confirm Bet** panel. It shows the bet, the room cost, and the total charge. Only the player who ran the command can press **Confirm Bet** or **Cancel**.
+- After you confirm, the bot opens a private room channel (or uses your owned room) and posts the game there. Your friends in the room can watch and chat, but only you can play the game buttons.
+- If you do not own a room, a one-game room costs 10% of the bet (rounded up). The room is removed after that game finishes.
+- You can buy a room with `/room` or the wallet **My Room** button. Plans:
+  - 5 Games · R$ 25
+  - 25 Games · R$ 75
+  - 1 Day · R$ 50
+  - 1 Week · R$ 250
+- A games plan uses one game each time you finish a room game. A time plan lasts for the full time. When games reach zero or the time ends, the room closes.
+- Rooms live in the **Gambling Rooms** category. Only the owner, the bot, and added members can see a room.
+- Use the `/room` dropdown: **Add Member** shows a member picker, **Remove Member** shows a list of current members, and **Close Room** deletes the room.
+- Bet confirmations expire after 2 minutes. No Robux is charged if a confirmation expires or is cancelled.
 
 ## Game feedback
 
@@ -85,6 +101,7 @@ Then create a Render Postgres database and add its internal connection string to
 | `PORT` | No | `3000` | HTTP port for the health server. Render sets this automatically. |
 | `STARTING_BALANCE` | No | `1000` | Starting Robux for a new wallet. |
 | `DEPOSIT_CATEGORY_ID` | No | — | Category for deposit tickets. If empty, the bot uses or creates **Deposit Tickets**. |
+| `ROOM_CATEGORY_ID` | No | — | Category for private gambling rooms. If empty, the bot uses or creates **Gambling Rooms**. |
 | `STAFF_ROLE_ID` | No | — | Role that can see tickets and close them. It cannot use the depositor's amount menu. |
 | `TICKET_LIFETIME_MINUTES` | No | `15` | Minutes before a deposit ticket closes itself (1 to 10080). |
 
@@ -124,6 +141,7 @@ npm test
 | `src/games.js` | Coinflip, limbo, dice, slots, blackjack, and mines logic. |
 | `src/store.js` | Wallet storage in PostgreSQL or a local JSON file. |
 | `src/tickets.js` | Private deposit ticket creation, expiry, and cleanup. |
+| `src/rooms.js` | Private gambling rooms, room plans, pricing, members, expiry, and cleanup. |
 | `src/ui.js` | Purple panels, menus, and buttons. |
 | `src/health.js` | HTTP `/health` endpoint for Render. |
 | `render.yaml` | Render Blueprint with the web service and Postgres database. |

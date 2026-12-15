@@ -69,6 +69,7 @@ export function loadConfig(env = process.env) {
       max: 1_000_000_000,
     }),
     depositCategoryId: optionalSnowflake(env, 'DEPOSIT_CATEGORY_ID'),
+    roomCategoryId: optionalSnowflake(env, 'ROOM_CATEGORY_ID'),
     staffRoleId: optionalSnowflake(env, 'STAFF_ROLE_ID'),
     ticketLifetimeMs:
       readInt(env, 'TICKET_LIFETIME_MINUTES', 15, { min: 1, max: 10_080 }) * 60_000,

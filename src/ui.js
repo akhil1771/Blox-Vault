@@ -3,12 +3,16 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ContainerBuilder,
+  SectionBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
   StringSelectMenuBuilder,
   TextDisplayBuilder,
+  ThumbnailBuilder,
+  UserSelectMenuBuilder,
 } from 'discord.js';
 import { MINES_GRID_SIZE, cardLabel, handValue } from './games.js';
+import { ROOM_PLANS } from './rooms.js';
 
 export const BRAND_COLOR = 0x8b5cf6;
 export const WIN_COLOR = 0x22c55e;
@@ -113,25 +117,292 @@ export function expiredGamePanel(gameName = 'This game') {
   });
 }
 
-export function walletPanel(wallet) {
+export function walletPanel(wallet, user = null) {
   const winRate =
     wallet.gamesPlayed > 0
       ? `${((wallet.wins / wallet.gamesPlayed) * 100).toFixed(1)}%`
       : '—';
+  const displayName = user?.displayName || user?.username || 'Player';
+  const avatarUrl = user?.avatarUrl || null;
+  const quote = [
+    `**${displayName}** · Robux balance and lifetime game stats.`,
+    `**Balance** · ${moneyCode(wallet.balance)}`,
+  ];
+  const stats = [
+    { label: 'Games played', value: `**${wallet.gamesPlayed.toLocaleString('en-US')}**` },
+    { label: 'Wins', value: `**${wallet.wins.toLocaleString('en-US')}**` },
+    { label: 'Win rate', value: `**${winRate}**` },
+    { label: 'Total wagered', value: moneyCode(wallet.totalWagered) },
+    { label: 'Total winnings', value: moneyCode(wallet.totalWon) },
+  ];
+  const actionRows = [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('wallet:deposit')
+        .setLabel('Deposit')
+        .setStyle(ButtonStyle.Primary),
+      new ButtonBuilder()
+        .setCustomId('wallet:room')
+        .setLabel('My Room')
+        .setStyle(ButtonStyle.Secondary),
+    ),
+  ];
+
+  if (!avatarUrl) {
+    return basePanel({ title: 'Wallet', quote, stats, actionRows });
+  }
+
+  const panel = new ContainerBuilder()
+    .setAccentColor(BRAND_COLOR)
+    .addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            [headerContent('Wallet', quote)].join('\n'),
+          ),
+        )
+        .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl)),
+    )
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(stats.map((stat) => statLine(stat)).join('\n')),
+    )
+    .addSeparatorComponents(separator());
+
+  for (const row of actionRows) {
+    panel.addActionRowComponents(row);
+  }
+
+  panel
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(new TextDisplayBuilder().setContent(footerContent(BRAND_FOOTER)));
+
+  return panel;
+}
+
+export function roomAccessLabel(room) {
+  if (!room) {
+    return 'None';
+  }
+  if (room.plan === 'games') {
+    return `Included · **${room.gamesLeft}** game${room.gamesLeft === 1 ? '' : 's'} left`;
+  }
+  if (room.plan === 'time') {
+    return `Included · expires <t:${Math.floor(room.expiresAt / 1000)}:R>`;
+  }
+  return 'Included · one game';
+}
+
+export function betConfirmPanel({
+  gameId,
+  ownerId,
+  gameName,
+  amount,
+  roomFee = 0,
+  room = null,
+  fields = [],
+  expiresAt,
+}) {
+  const charge = amount + (room ? 0 : roomFee);
+  const roomLine = room
+    ? { label: 'Private room', value: roomAccessLabel(room) }
+    : { label: 'Private room', value: `**${formatRobux(roomFee)}** · 10% of bet (one game)` };
 
   return basePanel({
-    title: 'Wallet',
+    title: 'Confirm Bet',
     quote: [
-      'Your Robux balance and lifetime game stats.',
-      `**Balance** · ${moneyCode(wallet.balance)}`,
+      `**Game** · ${gameName}`,
+      'Review your bet. A private room opens for you to gamble in.',
     ],
     stats: [
-      { label: 'Games played', value: `**${wallet.gamesPlayed.toLocaleString('en-US')}**` },
-      { label: 'Wins', value: `**${wallet.wins.toLocaleString('en-US')}**` },
-      { label: 'Win rate', value: `**${winRate}**` },
-      { label: 'Total wagered', value: moneyCode(wallet.totalWagered) },
-      { label: 'Total winnings', value: moneyCode(wallet.totalWon) },
+      ...fields,
+      { label: 'Bet', value: moneyCode(amount) },
+      roomLine,
+      { label: 'Total charge', value: `**${formatRobux(charge)}**` },
     ],
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`bet:confirm:${gameId}`)
+          .setLabel('Confirm Bet')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId(`bet:cancel:${gameId}`)
+          .setLabel('Cancel')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+    footer: `Only <@${ownerId}> can confirm this bet · This bet expires <t:${Math.floor(expiresAt / 1000)}:R>`,
+  });
+}
+
+export function betCancelPanel() {
+  return basePanel({
+    title: 'Bet Cancelled',
+    quote: ['This bet was cancelled.', 'No Robux was charged.'],
+  });
+}
+
+export function betExpiredPanel() {
+  return basePanel({
+    title: 'Bet Expired',
+    quote: ['This bet confirmation expired.', 'Run the game command again to start a new bet.'],
+  });
+}
+
+export function gameStartedPanel({ channelId, gameName, amount, fee = 0, room = null }) {
+  const lines = [
+    `Your ${gameName} game is in <#${channelId}>.`,
+    `**Bet** · ${moneyCode(amount)}`,
+  ];
+  if (fee > 0) {
+    lines.push(`**Room fee** · ${moneyCode(fee)} · 10% of bet (one game)`);
+  } else {
+    lines.push(`**Private room** · ${roomAccessLabel(room)}`);
+  }
+  lines.push(`**Charged** · **${formatRobux(amount + fee)}**`);
+  return basePanel({ title: 'Game Started', quote: lines });
+}
+
+export function roomBuyPanel({ userId, notice = null }) {
+  return basePanel({
+    title: 'Buy a Private Room',
+    quote: [
+      ...(notice ? [notice] : []),
+      'You do not own a room yet.',
+      'Buy a room with time or games. Only you and the friends you add can see it.',
+      'You can also play one game without a room for 10% of the bet.',
+    ],
+    stats: ROOM_PLANS.map((plan) => ({
+      label: plan.label,
+      value: `**${formatRobux(plan.price)}**`,
+    })),
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`room:buy:${userId}`)
+          .setPlaceholder('Choose a room plan')
+          .addOptions(
+            ROOM_PLANS.map((plan) => ({
+              label: `${plan.label} · ${formatRobux(plan.price)}`,
+              value: plan.key,
+              description: plan.description,
+            })),
+          ),
+      ),
+    ],
+    footer: `Only <@${userId}> can manage this room`,
+  });
+}
+
+export function roomManagePanel({ room, ownerId, notice = null }) {
+  const planLabel = room.plan === 'time' ? 'Time' : 'Games';
+  const stats = [
+    { label: 'Room', value: `<#${room.channelId}>` },
+    { label: 'Plan', value: `**${planLabel}**` },
+  ];
+  if (room.plan === 'time') {
+    stats.push({
+      label: 'Expires',
+      value: `<t:${Math.floor(room.expiresAt / 1000)}:R>`,
+    });
+  } else {
+    stats.push({ label: 'Games left', value: `**${room.gamesLeft}**` });
+  }
+  const members = [...room.members];
+  stats.push({
+    label: 'Members',
+    value: members.length > 0 ? members.map((id) => `<@${id}>`).join(', ') : 'No friends added yet',
+  });
+
+  return basePanel({
+    title: 'Your Private Room',
+    quote: [
+      ...(notice ? [notice] : []),
+      'Add friends, remove friends, or close the room.',
+    ],
+    stats,
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`room:manage:${ownerId}`)
+          .setPlaceholder('Manage your room')
+          .addOptions(
+            { label: 'Add Member', value: 'add', description: 'Choose a server member to add' },
+            {
+              label: 'Remove Member',
+              value: 'remove',
+              description: 'Choose a member to remove',
+            },
+            { label: 'Close Room', value: 'close', description: 'Close and delete your room' },
+          ),
+      ),
+    ],
+    footer: `Only <@${ownerId}> can manage this room`,
+  });
+}
+
+export function roomAddMemberPanel({ room, ownerId }) {
+  return basePanel({
+    title: 'Add Member',
+    quote: [
+      `Choose a friend from this server to add to <#${room.channelId}>.`,
+      'Added members can see and chat in your room.',
+    ],
+    actionRows: [
+      new ActionRowBuilder().addComponents(
+        new UserSelectMenuBuilder()
+          .setCustomId(`room:adduser:${ownerId}`)
+          .setPlaceholder('Choose a member to add')
+          .setMinValues(1)
+          .setMaxValues(1),
+      ),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`room:back:${ownerId}`)
+          .setLabel('Back to Room')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+    footer: `Only <@${ownerId}> can manage this room`,
+  });
+}
+
+export function roomRemoveMemberPanel({ room, ownerId, members = [] }) {
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId(`room:removepick:${ownerId}`)
+    .setPlaceholder('Choose a member to remove')
+    .addOptions(
+      members.slice(0, 25).map((member) => ({
+        label: member.name,
+        value: member.id,
+        description: 'Remove from this room',
+      })),
+    );
+
+  return basePanel({
+    title: 'Remove Member',
+    quote: [
+      `Choose a member to remove from <#${room.channelId}>.`,
+      'Removed members can no longer see the room.',
+    ],
+    actionRows: [
+      new ActionRowBuilder().addComponents(menu),
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`room:back:${ownerId}`)
+          .setLabel('Back to Room')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+    footer: `Only <@${ownerId}> can manage this room`,
+  });
+}
+
+export function roomClosedPanel() {
+  return basePanel({
+    title: 'Room Closed',
+    quote: ['Your private room is closing.', 'The channel will be removed in a moment.'],
   });
 }
 

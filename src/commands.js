@@ -20,6 +20,10 @@ export const commandData = [
     .setDescription('Open a private ticket to deposit Robux.'),
 
   new SlashCommandBuilder()
+    .setName('room')
+    .setDescription('Buy, manage, or close your private gambling room.'),
+
+  new SlashCommandBuilder()
     .setName('coinflip')
     .setDescription('Bet Robux on a coin flip. A win pays 2x.')
     .addIntegerOption(amountOption)

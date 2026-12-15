@@ -3,6 +3,7 @@ import { loadConfig } from './config.js';
 import { registerCommands } from './commands.js';
 import { startHealthServer } from './health.js';
 import { createInteractionHandler } from './interactions.js';
+import { RoomManager } from './rooms.js';
 import { WalletStore } from './store.js';
 import { TicketManager } from './tickets.js';
 
@@ -20,6 +21,7 @@ async function main() {
 
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
   const tickets = new TicketManager({ client, config, logger });
+  const rooms = new RoomManager({ client, config, logger });
 
   const healthServer = startHealthServer({
     port: config.port,
@@ -35,6 +37,7 @@ async function main() {
     shuttingDown = true;
     logger.log(`[app] ${signal} received. Shutting down...`);
     tickets.shutdown();
+    rooms.shutdown();
     healthServer.close();
     try {
       await client.destroy();
@@ -55,7 +58,7 @@ async function main() {
   client.on('error', (error) => logger.error('[discord] Client error:', error));
   client.on(
     Events.InteractionCreate,
-    createInteractionHandler({ store, tickets, config, logger }),
+    createInteractionHandler({ store, tickets, rooms, config, logger }),
   );
   client.once(Events.ClientReady, (readyClient) => {
     logger.log(`[discord] Logged in as ${readyClient.user.tag}.`);
@@ -65,6 +68,9 @@ async function main() {
     );
     tickets.restoreTickets().catch((error) => {
       logger.error(`[tickets] Restore failed: ${error.message}`);
+    });
+    rooms.restoreRooms().catch((error) => {
+      logger.error(`[rooms] Restore failed: ${error.message}`);
     });
   });
 

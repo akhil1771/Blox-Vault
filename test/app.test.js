@@ -13,6 +13,9 @@ import {
   LOSS_COLOR,
   WIN_COLOR,
   basePanel,
+  betCancelPanel,
+  betConfirmPanel,
+  betExpiredPanel,
   blackjackPanel,
   depositExistingPanel,
   depositOpenedPanel,
@@ -25,14 +28,21 @@ import {
   formatRobux,
   gameAnimationPanel,
   gameResultPanel,
+  gameStartedPanel,
   minesActivePanel,
   minesResultPanel,
+  roomAddMemberPanel,
+  roomBuyPanel,
+  roomClosedPanel,
+  roomManagePanel,
+  roomRemoveMemberPanel,
   ticketCloseRow,
   ticketClosedPanel,
   ticketExpiredPanel,
   ticketPrivatePanel,
   walletPanel,
 } from '../src/ui.js';
+import { ROOM_PLANS, roomFeeForBet, roomTopic, parseRoomTopic, findRoomPlan } from '../src/rooms.js';
 
 const silentLogger = { log() {}, warn() {}, error() {} };
 const baseEnv = {
@@ -130,6 +140,7 @@ test('all requested slash commands are registered', () => {
   for (const expected of [
     'wallet',
     'deposit',
+    'room',
     'coinflip',
     'limbo',
     'dice',
@@ -289,15 +300,136 @@ test('every UI panel is a purple Components V2 card with no emoji', () => {
   assert.equal(button.style, ButtonStyle.Secondary);
 });
 
-test('deferred replies show animation frames before the final green or red result', async () => {
-  const wallet = { balance: 1000, totalWagered: 0, totalWon: 0, gamesPlayed: 0, wins: 0 };
+function makeButtonInteraction(customId, userId = '111111111111111111') {
+  return {
+    customId,
+    guildId: '900000000000000002',
+    guild: { id: '900000000000000002' },
+    user: { id: userId, username: 'Test User' },
+    deferred: false,
+    replied: false,
+    calls: [],
+    isChatInputCommand: () => false,
+    isStringSelectMenu: () => false,
+    isButton: () => true,
+    isMessageComponent: () => true,
+    isRepliable: () => true,
+    async deferUpdate() {
+      this.calls.push({ method: 'deferUpdate', payload: {} });
+      this.deferred = true;
+    },
+    async reply(payload) {
+      this.calls.push({ method: 'reply', payload });
+      this.replied = true;
+    },
+    async deferReply(payload = {}) {
+      this.calls.push({ method: 'deferReply', payload });
+      this.deferred = true;
+    },
+    async editReply(payload) {
+      this.calls.push({ method: 'editReply', payload });
+    },
+    async followUp(payload) {
+      this.calls.push({ method: 'followUp', payload });
+    },
+  };
+}
+
+function makeRoomsStub() {
+  const channel = {
+    id: '900000000000000009',
+    sent: [],
+    async send(payload) {
+      const message = {
+        payloads: [payload],
+        edits: [],
+        async edit(editPayload) {
+          message.edits.push(editPayload);
+          return message;
+        },
+      };
+      channel.sent.push(message);
+      return message;
+    },
+  };
+  const state = { owned: null, completed: [], closed: [] };
+  const rooms = {
+    channel,
+    state,
+    async preview(guildId, ownerId, amount) {
+      return { room: state.owned, fee: state.owned ? 0 : roomFeeForBet(amount) };
+    },
+    async findOwnedRoom() {
+      return state.owned;
+    },
+    async ensureRoom(guild, user, amount) {
+      if (state.owned) {
+        return { room: state.owned, created: false, fee: 0 };
+      }
+      const room = {
+        channelId: channel.id,
+        guildId: guild.id,
+        ownerId: user.id,
+        plan: 'single',
+        expiresAt: Date.now() + 600_000,
+        gamesLeft: 1,
+        members: new Set(),
+      };
+      return { room, created: true, fee: roomFeeForBet(amount) };
+    },
+    async getChannel() {
+      return channel;
+    },
+    async completeGame(roomId) {
+      state.completed.push(roomId);
+      if (state.owned?.plan === 'games') {
+        state.owned.gamesLeft -= 1;
+      }
+    },
+    async closeRoom(room) {
+      state.closed.push(room.channelId);
+    },
+    async buyRoom(guild, user, planKey) {
+      const plan = findRoomPlan(planKey);
+      state.owned = {
+        channelId: channel.id,
+        guildId: guild.id,
+        ownerId: user.id,
+        plan: plan.type,
+        gamesLeft: plan.games ?? 0,
+        expiresAt: plan.type === 'time' ? Date.now() + plan.days * 86_400_000 : 0,
+        members: new Set(),
+      };
+      return state.owned;
+    },
+    async addMember(room, userId) {
+      room.members.add(userId);
+      return room;
+    },
+    async removeMember(room, userId) {
+      room.members.delete(userId);
+      return room;
+    },
+    membersOf(room) {
+      return [...room.members];
+    },
+  };
+  return rooms;
+}
+
+test('deferred replies show confirmation, animation frames, and the final colored result', async () => {
+  const state = {
+    wallet: { balance: 1000, totalWagered: 0, totalWon: 0, gamesPlayed: 0, wins: 0 },
+  };
+  let rooms = makeRoomsStub();
   const handler = createInteractionHandler({
     store: {
-      getWallet: async () => ({ ...wallet }),
+      getWallet: async () => ({ ...state.wallet }),
       updateWallet: async (guildId, userId, mutate) => {
-        const copy = { ...wallet };
+        const copy = { ...state.wallet };
         const result = mutate(copy);
-        return { wallet: copy, result };
+        state.wallet = copy;
+        return { wallet: { ...copy }, result };
       },
     },
     tickets: {
@@ -307,6 +439,7 @@ test('deferred replies show animation frames before the final green or red resul
         existing: false,
       }),
     },
+    rooms,
     config: { staffRoleId: null, animationDelayMs: 0 },
     logger: silentLogger,
   });
@@ -335,27 +468,75 @@ test('deferred replies show animation frames before the final green or red resul
   const gameInteraction = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
   await handler(gameInteraction);
   assert.deepEqual(gameInteraction.calls[0], { method: 'deferReply', payload: {} });
-  const gameEdits = gameInteraction.calls.slice(1);
-  assert.equal(gameEdits.length, 4);
-  assert.ok(gameEdits.every((call) => call.method === 'editReply'));
-  assert.ok(gameEdits.every((call) => call.payload.flags === MessageFlags.IsComponentsV2));
-  assert.match(panelText(gameEdits[0].payload.components[0]), /Flipping/);
-  assert.ok(
-    [WIN_COLOR, LOSS_COLOR].includes(gameEdits[3].payload.components[0].toJSON().accent_color),
-  );
-  assert.match(panelText(gameEdits[3].payload.components[0]), /Outcome/);
+  const gameConfirm = gameInteraction.calls[1].payload.components[0];
+  assert.equal(gameInteraction.calls[1].payload.flags, MessageFlags.IsComponentsV2);
+  assert.match(panelText(gameConfirm), /Confirm Bet/);
+  assert.match(panelText(gameConfirm), /Private room/);
+  assert.match(panelText(gameConfirm), /R\$ 110/);
+  assert.equal(state.wallet.balance, 1000);
+  const confirmButton = buttonsIn(gameConfirm).find((button) => button.label === 'Confirm Bet');
+  assert.ok(confirmButton);
 
-  const limboInteraction = makeCommandInteraction('limbo', { amount: 100, target: 2 });
-  await handler(limboInteraction);
-  assert.deepEqual(limboInteraction.calls[0], { method: 'deferReply', payload: {} });
-  const limboEdits = limboInteraction.calls.slice(1);
-  assert.equal(limboEdits.length, 4);
-  assert.ok(limboEdits.every((call) => call.payload.flags === MessageFlags.IsComponentsV2));
-  assert.match(panelText(limboEdits[0].payload.components[0]), /Rolling/);
-  assert.match(panelText(limboEdits[3].payload.components[0]), /You aimed for/);
-  assert.ok(
-    [WIN_COLOR, LOSS_COLOR].includes(limboEdits[3].payload.components[0].toJSON().accent_color),
+  const confirmInteraction = makeButtonInteraction(confirmButton.custom_id);
+  await handler(confirmInteraction);
+  assert.deepEqual(confirmInteraction.calls[0], { method: 'deferUpdate', payload: {} });
+  assert.equal(confirmInteraction.calls[1].method, 'editReply');
+  assert.match(
+    panelText(confirmInteraction.calls[1].payload.components[0]),
+    /Game Started/,
   );
+  const roomMessages = rooms.channel.sent;
+  assert.equal(roomMessages.length, 1);
+  assert.equal(roomMessages[0].payloads[0].flags, MessageFlags.IsComponentsV2);
+  assert.equal(roomMessages[0].edits.length, 3);
+  assert.match(panelText(roomMessages[0].payloads[0].components[0]), /Flipping/);
+  assert.ok(
+    [WIN_COLOR, LOSS_COLOR].includes(
+      roomMessages[0].edits[2].components[0].toJSON().accent_color,
+    ),
+  );
+  assert.match(panelText(roomMessages[0].edits[2].components[0]), /Outcome/);
+  assert.ok(state.wallet.balance === 890 || state.wallet.balance === 1090);
+  assert.deepEqual(rooms.state.completed, [rooms.channel.id]);
+
+  rooms = makeRoomsStub();
+  const limboHandler = createInteractionHandler({
+    store: {
+      getWallet: async () => ({ ...state.wallet }),
+      updateWallet: async (guildId, userId, mutate) => {
+        const copy = { ...state.wallet };
+        const result = mutate(copy);
+        state.wallet = copy;
+        return { wallet: { ...copy }, result };
+      },
+    },
+    tickets: {},
+    rooms,
+    config: { staffRoleId: null, animationDelayMs: 0 },
+    logger: silentLogger,
+  });
+  const balanceBefore = state.wallet.balance;
+  const limboInteraction = makeCommandInteraction('limbo', { amount: 100, target: 2 });
+  await limboHandler(limboInteraction);
+  assert.deepEqual(limboInteraction.calls[0], { method: 'deferReply', payload: {} });
+  assert.match(panelText(limboInteraction.calls[1].payload.components[0]), /Confirm Bet/);
+  const limboConfirmButton = buttonsIn(limboInteraction.calls[1].payload.components[0]).find(
+    (button) => button.label === 'Confirm Bet',
+  );
+  const limboConfirm = makeButtonInteraction(limboConfirmButton.custom_id);
+  await limboHandler(limboConfirm);
+  const limboMessages = rooms.channel.sent;
+  assert.equal(limboMessages.length, 1);
+  assert.equal(limboMessages[0].edits.length, 3);
+  assert.match(panelText(limboMessages[0].payloads[0].components[0]), /Rolling/);
+  assert.match(panelText(limboMessages[0].edits[2].components[0]), /You aimed for/);
+  assert.ok(
+    [WIN_COLOR, LOSS_COLOR].includes(
+      limboMessages[0].edits[2].components[0].toJSON().accent_color,
+    ),
+  );
+  assert.notEqual(state.wallet.balance, balanceBefore);
+  assert.ok(ROOM_PLANS.length >= 4);
 });
 
 test('game results use green for wins, red for losses, and purple for pushes', () => {
