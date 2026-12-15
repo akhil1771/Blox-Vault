@@ -42,10 +42,10 @@ test('coinflip pays 2x on a correct call and nothing on a miss', () => {
 });
 
 test('limbo pays stake times target only when the roll reaches the target', () => {
-  assert.equal(resolveLimbo(100, 2, 2).payout, 200);
+  assert.equal(resolveLimbo(100, 2, 2).payout, 190);
   assert.equal(resolveLimbo(100, 2, 1.99).payout, 0);
-  assert.equal(resolveLimbo(100, 1.5, 1.6).payout, 150);
-  assert.equal(resolveLimbo(7, 2.5, 10).payout, 17);
+  assert.equal(resolveLimbo(100, 1.5, 1.6).payout, 142);
+  assert.equal(resolveLimbo(7, 2.5, 10).payout, 16);
   assert.equal(resolveLimbo(100, 100, 99.99).payout, 0);
 });
 

@@ -114,9 +114,17 @@ export class DepositManager {
       gamepassLink: state.gamepassLink,
     });
     if (message) {
-      await message.edit({ components: [panel], flags: 32768 }).catch(() => {});
+      await message
+        .edit({ components: [panel], flags: 32768 })
+        .catch((error) => this.#logger.warn(`[deposits] Could not edit request message: ${error.message}`));
     } else {
-      await channel.send({ components: [panel], flags: 32768 }).catch(() => {});
+      const sent = await channel.send({ components: [panel], flags: 32768 }).catch((error) => {
+        this.#logger.warn(`[deposits] Could not send request message: ${error.message}`);
+        return null;
+      });
+      if (sent) {
+        state.requestMessageId = sent.id;
+      }
     }
   }
 

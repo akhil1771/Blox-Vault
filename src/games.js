@@ -5,6 +5,7 @@ const defaultRng = { int: (min, max) => randomInt(min, max) };
 export const MAX_BET = 1_000_000_000;
 export const LIMBO_MIN_TARGET = 1.01;
 export const LIMBO_MAX_TARGET = 100;
+export const LIMBO_HOUSE_EDGE = 0.95;
 
 export const SLOT_SYMBOLS = Object.freeze([
   Object.freeze({ key: 'cherry', label: 'Cherry', weight: 40, tripleMultiplier: 3 }),
@@ -36,7 +37,7 @@ export function rollLimbo(rng = defaultRng) {
 
 export function resolveLimbo(amount, target, result) {
   const won = result >= target;
-  const payout = won ? Math.floor(amount * target + 1e-9) : 0;
+  const payout = won ? Math.floor(amount * target * LIMBO_HOUSE_EDGE + 1e-9) : 0;
   return { result, target, won, payout, profit: payout - amount };
 }
 
