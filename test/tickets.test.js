@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChannelType, Collection, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { ButtonStyle, ChannelType, Collection, MessageFlags, PermissionFlagsBits } from 'discord.js';
 import { createInteractionHandler } from '../src/interactions.js';
 import { TicketManager } from '../src/tickets.js';
 import { BRAND_COLOR } from '../src/ui.js';
@@ -80,6 +80,14 @@ function createHarness() {
   return { client, guild, channels };
 }
 
+function panelText(panel) {
+  return panel
+    .toJSON()
+    .components.filter((component) => component.type === 10)
+    .map((component) => component.content)
+    .join('\n');
+}
+
 function makeManager(client) {
   return new TicketManager({
     client,
@@ -115,15 +123,23 @@ test('deposit ticket creates a private channel, locks the menu to its owner, and
   assert.ok(depositor.allow.includes(PermissionFlagsBits.ViewChannel));
 
   const payload = first.channel.sent[0];
-  const ticketEmbed = payload.embeds[0].toJSON();
-  assert.equal(ticketEmbed.color, BRAND_COLOR);
-  assert.match(ticketEmbed.description, /private deposit ticket/);
-  assert.match(ticketEmbed.description, new RegExp(`<@${owner.id}>`));
+  assert.equal(payload.flags, MessageFlags.IsComponentsV2);
+  const ticketPanel = payload.components[0].toJSON();
+  assert.equal(ticketPanel.type, 17);
+  assert.equal(ticketPanel.accent_color, BRAND_COLOR);
+  const text = panelText(payload.components[0]);
+  assert.match(text, /private deposit ticket/);
+  assert.match(text, new RegExp(`<@${owner.id}>`));
+  assert.match(text, /Coming soon/);
 
-  const menuRow = payload.components[0].toJSON();
-  const closeRow = payload.components[1].toJSON();
-  assert.equal(menuRow.components[0].custom_id, `deposit_amount:${owner.id}`);
-  assert.equal(closeRow.components[0].custom_id, `ticket_close:${owner.id}`);
+  const rows = ticketPanel.components.filter((component) => component.type === 1);
+  const menuComponent = rows.flatMap((row) => row.components).find((component) => component.type === 3);
+  const closeComponent = rows.flatMap((row) => row.components).find((component) => component.type === 2);
+  assert.equal(menuComponent.custom_id, `deposit_amount:${owner.id}`);
+  assert.equal(closeComponent.custom_id, `ticket_close:${owner.id}`);
+  assert.equal(closeComponent.style, ButtonStyle.Secondary);
+  assert.ok(menuComponent.options.every((option) => option.emoji === undefined));
+  assert.equal(closeComponent.emoji, undefined);
 
   const second = await manager.openTicket(guild, owner);
   assert.equal(second.existing, true);
@@ -187,19 +203,25 @@ test('only the depositor can use the amount menu; the owner sees the coming-soon
     };
   }
 
+  const ephemeralFlags = MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral;
+
   const intruder = makeSelectInteraction('222222222222222222');
   await handler(intruder);
-  assert.equal(intruder.replyPayload.flags, MessageFlags.Ephemeral);
-  const intruderEmbed = intruder.replyPayload.embeds[0].toJSON();
-  assert.equal(intruderEmbed.color, BRAND_COLOR);
-  assert.match(intruderEmbed.description, new RegExp(`Only <@${ownerId}> can choose`));
-  assert.doesNotMatch(intruderEmbed.description, /coming soon/i);
+  assert.equal(intruder.replyPayload.flags, ephemeralFlags);
+  const intruderPanel = intruder.replyPayload.components[0];
+  assert.equal(intruderPanel.toJSON().type, 17);
+  assert.equal(intruderPanel.toJSON().accent_color, BRAND_COLOR);
+  const intruderText = panelText(intruderPanel);
+  assert.match(intruderText, new RegExp(`Only <@${ownerId}> can choose`));
+  assert.doesNotMatch(intruderText, /coming soon/i);
 
   const owner = makeSelectInteraction(ownerId);
   await handler(owner);
-  assert.equal(owner.replyPayload.flags, MessageFlags.Ephemeral);
-  const ownerEmbed = owner.replyPayload.embeds[0].toJSON();
-  assert.equal(ownerEmbed.color, BRAND_COLOR);
-  assert.match(ownerEmbed.description, /coming soon/i);
-  assert.match(ownerEmbed.description, /R\$ 500/);
+  assert.equal(owner.replyPayload.flags, ephemeralFlags);
+  const ownerPanel = owner.replyPayload.components[0];
+  assert.equal(ownerPanel.toJSON().type, 17);
+  assert.equal(ownerPanel.toJSON().accent_color, BRAND_COLOR);
+  const ownerText = panelText(ownerPanel);
+  assert.match(ownerText, /coming soon/i);
+  assert.match(ownerText, /R\$ 500/);
 });

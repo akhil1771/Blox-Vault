@@ -1,15 +1,15 @@
 import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import {
   DEPOSIT_AMOUNTS,
-  depositExistingEmbed,
-  depositOpenedEmbed,
-  depositSoonEmbed,
-  errorEmbed,
+  depositExistingPanel,
+  depositOpenedPanel,
+  depositSoonPanel,
+  errorPanel,
   formatRobux,
-  gameResultEmbed,
-  ticketClosedEmbed,
-  ticketPrivateEmbed,
-  walletEmbed,
+  gameResultPanel,
+  ticketClosedPanel,
+  ticketPrivatePanel,
+  walletPanel,
 } from './ui.js';
 import {
   LIMBO_MAX_TARGET,
@@ -23,8 +23,11 @@ import {
   rollDice,
   rollLimbo,
   rollSlots,
-  slotEmoji,
+  slotLabel,
 } from './games.js';
+
+const V2_FLAG = MessageFlags.IsComponentsV2;
+const V2_EPHEMERAL_FLAGS = MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral;
 
 function capitalize(text) {
   return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -39,22 +42,22 @@ function formatMultiplier(value) {
 
 function outcomeLine(profit, amount, payout) {
   if (profit > 0) {
-    return `🎉 You won **${formatRobux(profit)}** in profit!`;
+    return `**Outcome** · Win · **+${formatRobux(profit)}** profit`;
   }
   if (payout === amount) {
-    return '🤝 Push. Your bet was returned.';
+    return '**Outcome** · Push · bet returned';
   }
-  return `💔 You lost **${formatRobux(amount)}**.`;
+  return `**Outcome** · Loss · **-${formatRobux(amount)}**`;
 }
 
 function slotsLine(outcome) {
   if (outcome.outcome === 'win') {
-    return `🎉 **Three of a kind!** You hit a **${outcome.multiplier}×** payout.`;
+    return `**Outcome** · Win · **${outcome.multiplier}×** payout`;
   }
   if (outcome.outcome === 'push') {
-    return '🤝 **Two matching symbols.** Your bet was returned.';
+    return '**Outcome** · Push · bet returned';
   }
-  return '💔 **No match.** Better luck next time.';
+  return '**Outcome** · Loss · no match';
 }
 
 function memberHasStaffRole(interaction, staffRoleId) {
@@ -72,24 +75,24 @@ function memberHasStaffRole(interaction, staffRoleId) {
 }
 
 export function createInteractionHandler({ store, tickets, config, logger = console }) {
-  async function replyEphemeral(interaction, embed) {
-    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+  async function replyEphemeral(interaction, panel) {
+    await interaction.reply({ components: [panel], flags: V2_EPHEMERAL_FLAGS });
   }
 
   async function replyWithError(interaction) {
     if (!interaction.isRepliable()) {
       return;
     }
-    const embeds = [
-      errorEmbed('Something Went Wrong', 'The action could not be completed. Please try again.'),
+    const components = [
+      errorPanel('Something Went Wrong', 'The action could not be completed. Please try again.'),
     ];
     try {
       if (interaction.deferred && !interaction.replied) {
-        await interaction.editReply({ embeds });
+        await interaction.editReply({ components, flags: V2_FLAG });
       } else if (interaction.replied || interaction.deferred) {
-        await interaction.followUp({ embeds, flags: MessageFlags.Ephemeral });
+        await interaction.followUp({ components, flags: V2_EPHEMERAL_FLAGS });
       } else {
-        await interaction.reply({ embeds, flags: MessageFlags.Ephemeral });
+        await interaction.reply({ components, flags: V2_EPHEMERAL_FLAGS });
       }
     } catch (error) {
       logger.warn(`[interactions] Could not send error reply: ${error.message}`);
@@ -126,44 +129,45 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
 
     if (result.insufficient) {
       await interaction.editReply({
-        embeds: [
-          errorEmbed(
+        components: [
+          errorPanel(
             'Not Enough Robux',
             `This bet needs **${formatRobux(amount)}**, but your wallet has ` +
               `**${formatRobux(wallet.balance)}**.\n\nCheck your balance with \`/wallet\`.`,
           ),
         ],
+        flags: V2_FLAG,
       });
       return;
     }
 
-    await interaction.editReply({ embeds: [build(result, wallet, amount)] });
+    await interaction.editReply({ components: [build(result, wallet, amount)], flags: V2_FLAG });
   }
 
   async function handleWallet(interaction) {
     await interaction.deferReply();
     const wallet = await store.getWallet(interaction.guildId, interaction.user.id);
-    await interaction.editReply({ embeds: [walletEmbed(wallet)] });
+    await interaction.editReply({ components: [walletPanel(wallet)], flags: V2_FLAG });
   }
 
   async function handleDeposit(interaction) {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const ticket = await tickets.openTicket(interaction.guild, interaction.user);
-    const embed = ticket.existing
-      ? depositExistingEmbed(ticket.channel.id, ticket.expiresAt)
-      : depositOpenedEmbed(ticket.channel.id, ticket.expiresAt);
-    await interaction.editReply({ embeds: [embed] });
+    const panel = ticket.existing
+      ? depositExistingPanel(ticket.channel.id, ticket.expiresAt)
+      : depositOpenedPanel(ticket.channel.id, ticket.expiresAt);
+    await interaction.editReply({ components: [panel], flags: V2_FLAG });
   }
 
   async function handleCoinflip(interaction) {
     const amount = interaction.options.getInteger('amount', true);
     const choice = interaction.options.getString('choice', true);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_BET) {
-      await replyEphemeral(interaction, errorEmbed('Invalid Bet', 'Choose a valid Robux amount.'));
+      await replyEphemeral(interaction, errorPanel('Invalid Bet', 'Choose a valid Robux amount.'));
       return;
     }
     if (!['heads', 'tails'].includes(choice)) {
-      await replyEphemeral(interaction, errorEmbed('Invalid Choice', 'Pick heads or tails.'));
+      await replyEphemeral(interaction, errorPanel('Invalid Choice', 'Pick heads or tails.'));
       return;
     }
 
@@ -174,16 +178,17 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
         return resolveCoinflip(amount, choice, result);
       },
       build: (outcome, wallet) =>
-        gameResultEmbed({
-          title: '🪙 Coinflip',
-          description:
-            `The coin landed on **${capitalize(outcome.result)}**.\n\n` +
+        gameResultPanel({
+          title: 'Coinflip',
+          quote: [
+            `The coin landed on **${capitalize(outcome.result)}**.`,
             outcomeLine(outcome.profit, amount, outcome.payout),
-          amount,
-          fields: [
-            { name: '🎯 Your Pick', value: capitalize(choice), inline: true },
-            { name: '🪙 Result', value: capitalize(outcome.result), inline: true },
           ],
+          fields: [
+            { label: 'Your pick', value: `**${capitalize(choice)}**` },
+            { label: 'Result', value: `**${capitalize(outcome.result)}**` },
+          ],
+          amount,
           payout: outcome.payout,
           balance: wallet.balance,
         }),
@@ -195,13 +200,13 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
     const target = Math.round((interaction.options.getNumber('target') ?? 2) * 100) / 100;
 
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_BET) {
-      await replyEphemeral(interaction, errorEmbed('Invalid Bet', 'Choose a valid Robux amount.'));
+      await replyEphemeral(interaction, errorPanel('Invalid Bet', 'Choose a valid Robux amount.'));
       return;
     }
     if (!Number.isFinite(target) || target < LIMBO_MIN_TARGET || target > LIMBO_MAX_TARGET) {
       await replyEphemeral(
         interaction,
-        errorEmbed('Invalid Target', 'The target must be between **1.01×** and **100×**.'),
+        errorPanel('Invalid Target', 'The target must be between **1.01×** and **100×**.'),
       );
       return;
     }
@@ -210,17 +215,18 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
       amount,
       play: () => resolveLimbo(amount, target, rollLimbo()),
       build: (outcome, wallet) =>
-        gameResultEmbed({
-          title: '📈 Limbo',
-          description:
+        gameResultPanel({
+          title: 'Limbo',
+          quote: [
             `You aimed for **${formatMultiplier(target)}** and rolled ` +
-            `**${formatMultiplier(outcome.result)}**.\n\n` +
+              `**${formatMultiplier(outcome.result)}**.`,
             outcomeLine(outcome.profit, amount, outcome.payout),
-          amount,
-          fields: [
-            { name: '🎯 Target', value: formatMultiplier(target), inline: true },
-            { name: '📈 Rolled', value: formatMultiplier(outcome.result), inline: true },
           ],
+          fields: [
+            { label: 'Target', value: `**${formatMultiplier(target)}**` },
+            { label: 'Rolled', value: `**${formatMultiplier(outcome.result)}**` },
+          ],
+          amount,
           payout: outcome.payout,
           balance: wallet.balance,
         }),
@@ -232,11 +238,11 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
     const guess = interaction.options.getInteger('guess', true);
 
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_BET) {
-      await replyEphemeral(interaction, errorEmbed('Invalid Bet', 'Choose a valid Robux amount.'));
+      await replyEphemeral(interaction, errorPanel('Invalid Bet', 'Choose a valid Robux amount.'));
       return;
     }
     if (!Number.isInteger(guess) || guess < 1 || guess > 6) {
-      await replyEphemeral(interaction, errorEmbed('Invalid Guess', 'Pick a number from 1 to 6.'));
+      await replyEphemeral(interaction, errorPanel('Invalid Guess', 'Pick a number from 1 to 6.'));
       return;
     }
 
@@ -244,16 +250,17 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
       amount,
       play: () => resolveDice(amount, guess, rollDice()),
       build: (outcome, wallet) =>
-        gameResultEmbed({
-          title: '🎲 Dice',
-          description:
-            `You picked **${guess}** and rolled **🎲 ${outcome.result}**.\n\n` +
+        gameResultPanel({
+          title: 'Dice',
+          quote: [
+            `You picked **${guess}** and rolled **${outcome.result}**.`,
             outcomeLine(outcome.profit, amount, outcome.payout),
-          amount,
-          fields: [
-            { name: '🎯 Your Pick', value: `${guess}`, inline: true },
-            { name: '🎲 Rolled', value: `🎲 ${outcome.result}`, inline: true },
           ],
+          fields: [
+            { label: 'Your pick', value: `**${guess}**` },
+            { label: 'Rolled', value: `**${outcome.result}**` },
+          ],
+          amount,
           payout: outcome.payout,
           balance: wallet.balance,
         }),
@@ -263,7 +270,7 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
   async function handleSlots(interaction) {
     const amount = interaction.options.getInteger('amount', true);
     if (!Number.isSafeInteger(amount) || amount < 1 || amount > MAX_BET) {
-      await replyEphemeral(interaction, errorEmbed('Invalid Bet', 'Choose a valid Robux amount.'));
+      await replyEphemeral(interaction, errorPanel('Invalid Bet', 'Choose a valid Robux amount.'));
       return;
     }
 
@@ -271,17 +278,17 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
       amount,
       play: () => resolveSlots(amount, rollSlots()),
       build: (outcome, wallet) => {
-        const reels = outcome.reels.map(slotEmoji).join('  |  ');
+        const reels = outcome.reels.map(slotLabel).join(' · ');
         const resultLabel =
-          outcome.outcome === 'win' ? '🏆 Win' : outcome.outcome === 'push' ? '🤝 Push' : '💔 Loss';
-        return gameResultEmbed({
-          title: '🎰 Slots',
-          description: `${reels}\n\n${slotsLine(outcome)}`,
-          amount,
+          outcome.outcome === 'win' ? 'Win' : outcome.outcome === 'push' ? 'Push' : 'Loss';
+        return gameResultPanel({
+          title: 'Slots',
+          quote: [`**Reels** · ${reels}`, slotsLine(outcome)],
           fields: [
-            { name: '✖️ Multiplier', value: `${outcome.multiplier}×`, inline: true },
-            { name: '🎯 Outcome', value: resultLabel, inline: true },
+            { label: 'Multiplier', value: `**${outcome.multiplier}×**` },
+            { label: 'Outcome', value: `**${resultLabel}**` },
           ],
+          amount,
           payout: outcome.payout,
           balance: wallet.balance,
         });
@@ -292,7 +299,7 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
   async function handleDepositSelect(interaction) {
     const ownerId = interaction.customId.split(':')[1] ?? '';
     if (interaction.user.id !== ownerId) {
-      await replyEphemeral(interaction, ticketPrivateEmbed(ownerId));
+      await replyEphemeral(interaction, ticketPrivatePanel(ownerId));
       return;
     }
 
@@ -300,12 +307,12 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
     if (!DEPOSIT_AMOUNTS.includes(amount)) {
       await replyEphemeral(
         interaction,
-        errorEmbed('Invalid Amount', 'Pick one of the Robux amounts from the menu.'),
+        errorPanel('Invalid Amount', 'Pick one of the Robux amounts from the menu.'),
       );
       return;
     }
 
-    await replyEphemeral(interaction, depositSoonEmbed(amount));
+    await replyEphemeral(interaction, depositSoonPanel(amount));
   }
 
   async function handleTicketClose(interaction) {
@@ -318,7 +325,7 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
     if (!canClose) {
       await replyEphemeral(
         interaction,
-        errorEmbed(
+        errorPanel(
           'Cannot Close Ticket',
           'Only the ticket owner or a staff member can close this ticket.',
         ),
@@ -326,16 +333,13 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
       return;
     }
 
-    await replyEphemeral(interaction, ticketClosedEmbed());
+    await replyEphemeral(interaction, ticketClosedPanel());
     tickets.closeLater(interaction.channelId);
   }
 
   async function handleChatInputCommand(interaction) {
     if (!interaction.guildId || !interaction.guild) {
-      await replyEphemeral(
-        interaction,
-        errorEmbed('Server Only', 'Use this command inside a server.'),
-      );
+      await replyEphemeral(interaction, errorPanel('Server Only', 'Use this command inside a server.'));
       return;
     }
 
@@ -361,7 +365,7 @@ export function createInteractionHandler({ store, tickets, config, logger = cons
       default:
         await replyEphemeral(
           interaction,
-          errorEmbed('Unknown Command', 'This command is not available.'),
+          errorPanel('Unknown Command', 'This command is not available.'),
         );
     }
   }

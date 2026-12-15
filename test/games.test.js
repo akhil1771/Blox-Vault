@@ -10,7 +10,7 @@ import {
   rollDice,
   rollLimbo,
   rollSlots,
-  slotEmoji,
+  slotLabel,
 } from '../src/games.js';
 
 test('coinflip pays 2x on a correct call and nothing on a miss', () => {
@@ -76,5 +76,6 @@ test('random rolls stay inside their valid ranges', () => {
     assert.equal(reels.length, 3);
     assert.ok(reels.every((key) => validKeys.has(key)));
   }
-  assert.equal(slotEmoji('seven'), '7️⃣');
+  assert.equal(slotLabel('seven'), 'Seven');
+  assert.equal(slotLabel('unknown'), 'Unknown');
 });

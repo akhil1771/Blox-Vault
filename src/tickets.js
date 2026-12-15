@@ -1,10 +1,5 @@
-import { ChannelType, PermissionFlagsBits } from 'discord.js';
-import {
-  depositSelectRow,
-  depositTicketEmbed,
-  ticketCloseRow,
-  ticketExpiredEmbed,
-} from './ui.js';
+import { ChannelType, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { depositTicketPanel, ticketExpiredPanel } from './ui.js';
 
 const TOPIC_PREFIX = 'bloxvault:ticket:';
 const TOPIC_PATTERN = /^bloxvault:ticket:(\d+):(\d+)$/;
@@ -83,8 +78,8 @@ export class TicketManager {
 
       try {
         await channel.send({
-          embeds: [depositTicketEmbed({ ownerId: user.id, expiresAt })],
-          components: [depositSelectRow(user.id), ticketCloseRow(user.id)],
+          components: [depositTicketPanel({ ownerId: user.id, expiresAt })],
+          flags: MessageFlags.IsComponentsV2,
         });
       } catch (error) {
         await channel.delete('Could not send deposit ticket message').catch(() => {});
@@ -263,7 +258,10 @@ export class TicketManager {
       return;
     }
     try {
-      await channel.send({ embeds: [ticketExpiredEmbed()] });
+      await channel.send({
+        components: [ticketExpiredPanel()],
+        flags: MessageFlags.IsComponentsV2,
+      });
     } catch (error) {
       this.#logger.warn(`[tickets] Could not send expiry notice: ${error.message}`);
     }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { ButtonStyle, MessageFlags } from 'discord.js';
 import { loadConfig } from '../src/config.js';
 import { commandData } from '../src/commands.js';
 import { startHealthServer } from '../src/health.js';
@@ -9,12 +10,20 @@ import { parseTicketTopic } from '../src/tickets.js';
 import {
   BRAND_COLOR,
   DEPOSIT_AMOUNTS,
-  baseEmbed,
+  basePanel,
+  depositExistingPanel,
+  depositOpenedPanel,
   depositSelectRow,
-  depositSoonEmbed,
-  depositTicketEmbed,
+  depositSoonPanel,
+  depositTicketPanel,
+  errorPanel,
   formatRobux,
-  walletEmbed,
+  gameResultPanel,
+  ticketCloseRow,
+  ticketClosedPanel,
+  ticketExpiredPanel,
+  ticketPrivatePanel,
+  walletPanel,
 } from '../src/ui.js';
 
 const silentLogger = { log() {}, warn() {}, error() {} };
@@ -23,6 +32,52 @@ const baseEnv = {
   CLIENT_ID: '123456789012345678',
   GUILD_ID: '876543210987654321',
 };
+const EMOJI_PATTERN = /\p{Extended_Pictographic}|\uFE0F/u;
+
+function panelText(panel) {
+  return panel
+    .toJSON()
+    .components.filter((component) => component.type === 10)
+    .map((component) => component.content)
+    .join('\n');
+}
+
+function makeCommandInteraction(commandName, options = {}) {
+  return {
+    commandName,
+    guildId: '900000000000000002',
+    guild: { id: '900000000000000002' },
+    user: { id: '111111111111111111' },
+    deferred: false,
+    replied: false,
+    calls: [],
+    options: {
+      getInteger: (name) => options[name],
+      getString: (name) => options[name],
+      getNumber: (name) => options[name],
+    },
+    isChatInputCommand: () => true,
+    isStringSelectMenu: () => false,
+    isButton: () => false,
+    isMessageComponent: () => false,
+    isRepliable: () => true,
+    async deferReply(payload = {}) {
+      this.calls.push({ method: 'deferReply', payload });
+      this.deferred = true;
+    },
+    async editReply(payload) {
+      this.calls.push({ method: 'editReply', payload });
+      this.replied = true;
+    },
+    async reply(payload) {
+      this.calls.push({ method: 'reply', payload });
+      this.replied = true;
+    },
+    async followUp(payload) {
+      this.calls.push({ method: 'followUp', payload });
+    },
+  };
+}
 
 test('config applies defaults and rejects missing or malformed values', () => {
   const config = loadConfig(baseEnv);
@@ -61,31 +116,58 @@ test('all requested slash commands are registered', () => {
   assert.equal(target.max_value, 100);
 });
 
-test('embeds use the purple brand color and Robux formatting', () => {
+test('panels use the purple accent, quoted text, separators, and Robux formatting', () => {
   assert.equal(BRAND_COLOR, 0x8b5cf6);
   assert.equal(formatRobux(1000), 'R$ 1,000');
-  assert.equal(baseEmbed().toJSON().color, BRAND_COLOR);
 
-  const wallet = walletEmbed({
+  const base = basePanel({
+    title: 'Test Panel',
+    quote: ['A short description.'],
+    stats: [{ label: 'Balance', value: '**R$ 1,000**' }],
+  }).toJSON();
+  assert.equal(base.type, 17);
+  assert.equal(base.accent_color, BRAND_COLOR);
+  assert.ok(base.components.some((component) => component.type === 14));
+  const baseText = panelText(basePanel({ title: 'Test Panel' }));
+  assert.match(baseText, /^# Test Panel/m);
+
+  const wallet = walletPanel({
     balance: 1000,
     totalWagered: 200,
     totalWon: 300,
     gamesPlayed: 4,
     wins: 2,
   }).toJSON();
-  assert.equal(wallet.color, BRAND_COLOR);
-  assert.ok(wallet.fields.some((field) => field.value.includes('R$ 1,000')));
+  assert.equal(wallet.type, 17);
+  assert.equal(wallet.accent_color, BRAND_COLOR);
+  const walletText = panelText(walletPanel({
+    balance: 1000,
+    totalWagered: 200,
+    totalWon: 300,
+    gamesPlayed: 4,
+    wins: 2,
+  }));
+  assert.match(walletText, /^# Wallet/m);
+  assert.match(walletText, /> \*\*Balance\*\* · `R\$ 1,000`/);
+  assert.match(walletText, /\*\*Games played\*\* · \*\*4\*\*/);
+  assert.match(walletText, /\*\*Win rate\*\* · \*\*50\.0%\*\*/);
 
-  const ticket = depositTicketEmbed({
+  const ticket = depositTicketPanel({
     ownerId: '123456789012345678',
     expiresAt: 1_800_000_000_000,
   }).toJSON();
-  assert.equal(ticket.color, BRAND_COLOR);
-  assert.match(ticket.description, /<@123456789012345678>/);
-  assert.match(ticket.description, /private deposit ticket/);
+  assert.equal(ticket.type, 17);
+  assert.equal(ticket.accent_color, BRAND_COLOR);
+  const ticketText = panelText(depositTicketPanel({
+    ownerId: '123456789012345678',
+    expiresAt: 1_800_000_000_000,
+  }));
+  assert.match(ticketText, /<@123456789012345678>/);
+  assert.match(ticketText, /private deposit ticket/);
+  assert.match(ticketText, /Coming soon/);
 });
 
-test('deposit menu is tied to the ticket owner and shows the coming-soon reply', () => {
+test('deposit menu is tied to the ticket owner, has no emoji, and shows the coming-soon reply', () => {
   const ownerId = '123456789012345678';
   const row = depositSelectRow(ownerId).toJSON();
   const menu = row.components[0];
@@ -95,11 +177,109 @@ test('deposit menu is tied to the ticket owner and shows the coming-soon reply',
     menu.options.map((option) => option.value),
     DEPOSIT_AMOUNTS.map(String),
   );
+  assert.ok(menu.options.every((option) => option.emoji === undefined));
 
-  const soon = depositSoonEmbed(500).toJSON();
-  assert.equal(soon.color, BRAND_COLOR);
-  assert.match(soon.description, /coming soon/i);
-  assert.match(soon.description, /R\$ 500/);
+  const close = ticketCloseRow(ownerId).toJSON().components[0];
+  assert.equal(close.custom_id, `ticket_close:${ownerId}`);
+  assert.equal(close.label, 'Close Ticket');
+  assert.equal(close.style, ButtonStyle.Secondary);
+  assert.equal(close.emoji, undefined);
+
+  const soon = depositSoonPanel(500);
+  assert.equal(soon.toJSON().type, 17);
+  assert.equal(soon.toJSON().accent_color, BRAND_COLOR);
+  assert.match(panelText(soon), /coming soon/i);
+  assert.match(panelText(soon), /R\$ 500/);
+});
+
+test('every UI panel is a purple Components V2 card with no emoji', () => {
+  const ownerId = '123456789012345678';
+  const panels = [
+    errorPanel('Error', 'Something went wrong.'),
+    walletPanel({ balance: 1000, totalWagered: 200, totalWon: 300, gamesPlayed: 4, wins: 2 }),
+    gameResultPanel({
+      title: 'Coinflip',
+      quote: ['The coin landed on **Heads**.', '**Outcome** · Win · **+R$ 100** profit'],
+      fields: [{ label: 'Your pick', value: '**Heads**' }],
+      amount: 100,
+      payout: 200,
+      balance: 1100,
+    }),
+    depositTicketPanel({ ownerId, expiresAt: 1_800_000_000_000 }),
+    depositOpenedPanel('123456789012345678', 1_800_000_000_000),
+    depositExistingPanel('123456789012345678', 1_800_000_000_000),
+    depositSoonPanel(500),
+    ticketPrivatePanel(ownerId),
+    ticketClosedPanel(),
+    ticketExpiredPanel(),
+  ];
+
+  for (const panel of panels) {
+    const json = panel.toJSON();
+    assert.equal(json.type, 17);
+    assert.equal(json.accent_color, BRAND_COLOR);
+    assert.doesNotMatch(JSON.stringify(json), EMOJI_PATTERN);
+  }
+
+  const ticketJson = depositTicketPanel({ ownerId, expiresAt: 1_800_000_000_000 }).toJSON();
+  const rows = ticketJson.components.filter((component) => component.type === 1);
+  const select = rows.flatMap((row) => row.components).find((component) => component.type === 3);
+  const button = rows.flatMap((row) => row.components).find((component) => component.type === 2);
+  assert.equal(select.custom_id, `deposit_amount:${ownerId}`);
+  assert.equal(button.custom_id, `ticket_close:${ownerId}`);
+  assert.equal(button.style, ButtonStyle.Secondary);
+});
+
+test('deferred command replies set the V2 flag on the final edit, not on the defer', async () => {
+  const wallet = { balance: 1000, totalWagered: 0, totalWon: 0, gamesPlayed: 0, wins: 0 };
+  const handler = createInteractionHandler({
+    store: {
+      getWallet: async () => ({ ...wallet }),
+      updateWallet: async (guildId, userId, mutate) => {
+        const copy = { ...wallet };
+        const result = mutate(copy);
+        return { wallet: copy, result };
+      },
+    },
+    tickets: {
+      openTicket: async () => ({
+        channel: { id: '123456789012345678' },
+        expiresAt: 1_800_000_000_000,
+        existing: false,
+      }),
+    },
+    config: { staffRoleId: null },
+    logger: silentLogger,
+  });
+
+  const walletInteraction = makeCommandInteraction('wallet');
+  await handler(walletInteraction);
+  assert.deepEqual(walletInteraction.calls[0], { method: 'deferReply', payload: {} });
+  assert.equal(walletInteraction.calls[1].method, 'editReply');
+  assert.equal(walletInteraction.calls[1].payload.flags, MessageFlags.IsComponentsV2);
+  assert.equal(walletInteraction.calls[1].payload.components[0].toJSON().type, 17);
+  assert.match(panelText(walletInteraction.calls[1].payload.components[0]), /R\$ 1,000/);
+
+  const depositInteraction = makeCommandInteraction('deposit');
+  await handler(depositInteraction);
+  assert.deepEqual(depositInteraction.calls[0], {
+    method: 'deferReply',
+    payload: { flags: MessageFlags.Ephemeral },
+  });
+  assert.equal(depositInteraction.calls[1].method, 'editReply');
+  assert.equal(depositInteraction.calls[1].payload.flags, MessageFlags.IsComponentsV2);
+  assert.match(
+    panelText(depositInteraction.calls[1].payload.components[0]),
+    /Deposit Ticket Opened/,
+  );
+
+  const gameInteraction = makeCommandInteraction('coinflip', { amount: 100, choice: 'heads' });
+  await handler(gameInteraction);
+  assert.deepEqual(gameInteraction.calls[0], { method: 'deferReply', payload: {} });
+  assert.equal(gameInteraction.calls[1].method, 'editReply');
+  assert.equal(gameInteraction.calls[1].payload.flags, MessageFlags.IsComponentsV2);
+  assert.equal(gameInteraction.calls[1].payload.components[0].toJSON().type, 17);
+  assert.match(panelText(gameInteraction.calls[1].payload.components[0]), /Coinflip/);
 });
 
 test('ticket topics parse owner and expiry, and ignore other topics', () => {

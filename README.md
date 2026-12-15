@@ -1,6 +1,6 @@
 # Blox Vault
 
-A Discord gambling and Robux wallet bot. It has slash commands, purple embeds, private deposit tickets, and a persistent wallet.
+A Discord gambling and Robux wallet bot. It has slash commands, clean purple panels with no emoji, private deposit tickets, and a persistent wallet.
 
 ## Commands
 
@@ -113,6 +113,6 @@ npm test
 | `src/games.js` | Coinflip, limbo, dice, and slots logic. |
 | `src/store.js` | Wallet storage in PostgreSQL or a local JSON file. |
 | `src/tickets.js` | Private deposit ticket creation, expiry, and cleanup. |
-| `src/ui.js` | Purple embeds, menus, and buttons. |
+| `src/ui.js` | Purple panels, menus, and buttons. |
 | `src/health.js` | HTTP `/health` endpoint for Render. |
 | `render.yaml` | Render Blueprint with the web service and Postgres database. |

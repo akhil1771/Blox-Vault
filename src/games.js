@@ -5,11 +5,11 @@ export const LIMBO_MIN_TARGET = 1.01;
 export const LIMBO_MAX_TARGET = 100;
 
 export const SLOT_SYMBOLS = Object.freeze([
-  Object.freeze({ key: 'cherry', emoji: '🍒', weight: 40, tripleMultiplier: 3 }),
-  Object.freeze({ key: 'lemon', emoji: '🍋', weight: 30, tripleMultiplier: 5 }),
-  Object.freeze({ key: 'bell', emoji: '🔔', weight: 18, tripleMultiplier: 10 }),
-  Object.freeze({ key: 'diamond', emoji: '💎', weight: 8, tripleMultiplier: 20 }),
-  Object.freeze({ key: 'seven', emoji: '7️⃣', weight: 4, tripleMultiplier: 50 }),
+  Object.freeze({ key: 'cherry', label: 'Cherry', weight: 40, tripleMultiplier: 3 }),
+  Object.freeze({ key: 'lemon', label: 'Lemon', weight: 30, tripleMultiplier: 5 }),
+  Object.freeze({ key: 'bell', label: 'Bell', weight: 18, tripleMultiplier: 10 }),
+  Object.freeze({ key: 'diamond', label: 'Diamond', weight: 8, tripleMultiplier: 20 }),
+  Object.freeze({ key: 'seven', label: 'Seven', weight: 4, tripleMultiplier: 50 }),
 ]);
 
 const SLOT_BY_KEY = new Map(SLOT_SYMBOLS.map((symbol) => [symbol.key, symbol]));
@@ -64,8 +64,8 @@ export function rollSlots() {
   return [pickSlotKey(), pickSlotKey(), pickSlotKey()];
 }
 
-export function slotEmoji(key) {
-  return SLOT_BY_KEY.get(key)?.emoji ?? '❔';
+export function slotLabel(key) {
+  return SLOT_BY_KEY.get(key)?.label ?? 'Unknown';
 }
 
 export function resolveSlots(amount, reels) {
