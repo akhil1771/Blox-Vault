@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { ButtonStyle, MessageFlags } from 'discord.js';
 import { loadConfig } from '../src/config.js';
 import { commandData } from '../src/commands.js';
-import { startHealthServer } from '../src/health.js';
+import { startHealthServer, startKeepAlive } from '../src/health.js';
 import { createInteractionHandler } from '../src/interactions.js';
 import { parseTicketTopic } from '../src/tickets.js';
 import {
@@ -53,11 +53,22 @@ const baseEnv = {
 const EMOJI_PATTERN = /\p{Extended_Pictographic}|\uFE0F/u;
 
 function panelText(panel) {
-  return panel
-    .toJSON()
-    .components.filter((component) => component.type === 10)
-    .map((component) => component.content)
-    .join('\n');
+  const texts = [];
+  const visit = (node) => {
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    if (!node || typeof node !== 'object') {
+      return;
+    }
+    if (node.type === 10) {
+      texts.push(node.content);
+    }
+    visit(node.components ?? []);
+  };
+  visit(panel.toJSON());
+  return texts.join('\n');
 }
 
 function countComponents(node) {
@@ -123,6 +134,15 @@ test('config applies defaults and rejects missing or malformed values', () => {
   assert.equal(config.port, 3000);
   assert.equal(config.ticketLifetimeMs, 900_000);
   assert.equal(config.databaseUrl, null);
+  assert.equal(config.keepAliveUrl, null);
+  assert.equal(
+    loadConfig({ ...baseEnv, KEEP_ALIVE_URL: 'https://bot.example.com' }).keepAliveUrl,
+    'https://bot.example.com',
+  );
+  assert.equal(
+    loadConfig({ ...baseEnv, RENDER_EXTERNAL_URL: 'https://render.example.com' }).keepAliveUrl,
+    'https://render.example.com',
+  );
 
   assert.throws(() => loadConfig({}), /Missing required environment variables/);
   assert.throws(
@@ -139,6 +159,7 @@ test('all requested slash commands are registered', () => {
   const names = commandData.map((command) => command.name);
   for (const expected of [
     'wallet',
+    'account',
     'deposit',
     'room',
     'coinflip',
@@ -672,6 +693,99 @@ test('ticket topics parse owner and expiry, and ignore other topics', () => {
   assert.equal(parseTicketTopic('some other topic'), null);
   assert.equal(parseTicketTopic(null), null);
   assert.equal(typeof createInteractionHandler, 'function');
+});
+
+test('account command shows a dashboard with balance, profit and loss, room, and buttons', async () => {
+  const state = {
+    wallet: {
+      balance: 1200,
+      totalWagered: 500,
+      totalWon: 300,
+      netProfit: 150,
+      gamesPlayed: 10,
+      wins: 5,
+    },
+  };
+  const rooms = makeRoomsStub();
+  rooms.state.owned = {
+    channelId: '900000000000000005',
+    guildId: '900000000000000002',
+    ownerId: '111111111111111111',
+    plan: 'games',
+    gamesLeft: 3,
+    expiresAt: 0,
+    members: new Set(),
+  };
+  const handler = createInteractionHandler({
+    store: {
+      getWallet: async () => ({ ...state.wallet }),
+      updateWallet: async (guildId, userId, mutate) => {
+        const copy = { ...state.wallet };
+        const result = mutate(copy);
+        state.wallet = copy;
+        return { wallet: { ...copy }, result };
+      },
+    },
+    tickets: {
+      openTicket: async () => ({
+        channel: { id: '123456789012345678' },
+        expiresAt: 1_800_000_000_000,
+        existing: false,
+      }),
+    },
+    rooms,
+    config: { staffRoleId: null, animationDelayMs: 0 },
+    logger: silentLogger,
+  });
+
+  const interaction = makeCommandInteraction('account');
+  interaction.user = {
+    id: '111111111111111111',
+    username: 'Test User',
+    displayAvatarURL: () => 'https://cdn.example.com/avatar.png',
+  };
+  interaction.member = { displayName: 'Akhil' };
+  await handler(interaction);
+  assert.deepEqual(interaction.calls[0], { method: 'deferReply', payload: {} });
+  assert.equal(interaction.calls[1].payload.flags, MessageFlags.IsComponentsV2);
+  const panel = interaction.calls[1].payload.components[0];
+  const text = panelText(panel);
+  assert.match(text, /# Account/);
+  assert.match(text, /Akhil/);
+  assert.match(text, /## R\$ 1,200/);
+  assert.match(text, /\*\*Overall P\/L\*\* · \*\*\+R\$ 150\*\*/);
+  assert.match(text, /\*\*Active coin\*\* · \*\*Robux\*\* · RBX · Cash/);
+  assert.match(text, /<#900000000000000005> · \*\*3\*\* games left/);
+  const accountButtons = buttonsIn(panel);
+  assert.deepEqual(
+    accountButtons.map((button) => button.label),
+    ['Wallet', 'Deposit', 'My Room'],
+  );
+  assert.equal(accountButtons[1].style, ButtonStyle.Primary);
+
+  const deposit = makeButtonInteraction('account:deposit');
+  await handler(deposit);
+  assert.equal(deposit.calls[0].payload.flags, MessageFlags.Ephemeral);
+  assert.match(panelText(deposit.calls[1].payload.components[0]), /Deposit Ticket Opened/);
+});
+
+test('keep-alive pings the health endpoint on a timer and stops cleanly', async () => {
+  const calls = [];
+  const stop = startKeepAlive({
+    url: 'https://bot.example.com/',
+    intervalMs: 15,
+    logger: silentLogger,
+    fetchImpl: async (target) => {
+      calls.push(target);
+      return { ok: true, status: 200 };
+    },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  stop();
+  assert.ok(calls.length >= 1);
+  assert.ok(calls.every((target) => target === 'https://bot.example.com/health'));
+  const noop = startKeepAlive({ url: '', logger: silentLogger });
+  noop();
 });
 
 test('health server reports bot status for Render checks', async (t) => {

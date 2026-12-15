@@ -25,6 +25,17 @@ export function formatRobux(amount) {
   return `R$ ${value.toLocaleString('en-US')}`;
 }
 
+export function formatSignedRobux(amount) {
+  const value = Math.trunc(Number(amount) || 0);
+  if (value > 0) {
+    return `+R$ ${value.toLocaleString('en-US')}`;
+  }
+  if (value < 0) {
+    return `-R$ ${Math.abs(value).toLocaleString('en-US')}`;
+  }
+  return 'R$ 0';
+}
+
 export function formatMultiplier(value) {
   return `${Number(value).toLocaleString('en-US', {
     minimumFractionDigits: 2,
@@ -176,6 +187,87 @@ export function walletPanel(wallet, user = null) {
   panel
     .addSeparatorComponents(separator())
     .addTextDisplayComponents(new TextDisplayBuilder().setContent(footerContent(BRAND_FOOTER)));
+
+  return panel;
+}
+
+export function accountPanel({ wallet, user = null, room = null }) {
+  const displayName = user?.displayName || user?.username || 'Player';
+  const avatarUrl = user?.avatarUrl || null;
+  const winRate =
+    wallet.gamesPlayed > 0
+      ? `${((wallet.wins / wallet.gamesPlayed) * 100).toFixed(1)}%`
+      : '—';
+  const netProfit = wallet.netProfit ?? 0;
+  const roomValue = room
+    ? room.plan === 'time'
+      ? `<#${room.channelId}> · expires <t:${Math.floor(room.expiresAt / 1000)}:R>`
+      : `<#${room.channelId}> · **${room.gamesLeft}** game${room.gamesLeft === 1 ? '' : 's'} left`
+    : 'No active room';
+
+  const header = [headerContent('Account', [`**${displayName}** · Robux wallet overview`])];
+  const panel = new ContainerBuilder().setAccentColor(BRAND_COLOR);
+
+  if (avatarUrl) {
+    panel.addSectionComponents(
+      new SectionBuilder()
+        .addTextDisplayComponents(new TextDisplayBuilder().setContent(header[0]))
+        .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarUrl)),
+    );
+  } else {
+    panel.addTextDisplayComponents(new TextDisplayBuilder().setContent(header[0]));
+  }
+
+  panel
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        [
+          `## ${formatRobux(wallet.balance)}`,
+          '-# Available balance',
+          statLine({ label: 'Active coin', value: '**Robux** · RBX · Cash' }),
+          statLine({ label: 'Pending', value: '**R$ 0** · no open withdrawals' }),
+          statLine({
+            label: 'Overall P/L',
+            value: `**${formatSignedRobux(netProfit)}** · all time`,
+          }),
+        ].join('\n'),
+      ),
+    )
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        [
+          statLine({
+            label: 'Bets',
+            value: `**${wallet.gamesPlayed.toLocaleString('en-US')}** · ${moneyCode(wallet.totalWagered)} wagered`,
+          }),
+          statLine({ label: 'Win rate', value: `**${winRate}**` }),
+          statLine({ label: 'Private room', value: roomValue }),
+        ].join('\n'),
+      ),
+    )
+    .addSeparatorComponents(separator())
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('account:wallet')
+          .setLabel('Wallet')
+          .setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder()
+          .setCustomId('account:deposit')
+          .setLabel('Deposit')
+          .setStyle(ButtonStyle.Primary),
+        new ButtonBuilder()
+          .setCustomId('account:room')
+          .setLabel('My Room')
+          .setStyle(ButtonStyle.Secondary),
+      ),
+    )
+    .addSeparatorComponents(separator())
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(footerContent('Blox Vault · play responsibly')),
+    );
 
   return panel;
 }

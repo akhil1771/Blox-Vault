@@ -1,7 +1,7 @@
 import { Client, Events, GatewayIntentBits } from 'discord.js';
 import { loadConfig } from './config.js';
 import { registerCommands } from './commands.js';
-import { startHealthServer } from './health.js';
+import { startHealthServer, startKeepAlive } from './health.js';
 import { createInteractionHandler } from './interactions.js';
 import { RoomManager } from './rooms.js';
 import { WalletStore } from './store.js';
@@ -28,6 +28,7 @@ async function main() {
     getBotStatus: () => (client.isReady() ? 'online' : 'starting'),
     logger,
   });
+  const stopKeepAlive = startKeepAlive({ url: config.keepAliveUrl, logger });
 
   let shuttingDown = false;
   const shutdown = async (signal) => {
@@ -38,6 +39,7 @@ async function main() {
     logger.log(`[app] ${signal} received. Shutting down...`);
     tickets.shutdown();
     rooms.shutdown();
+    stopKeepAlive();
     healthServer.close();
     try {
       await client.destroy();

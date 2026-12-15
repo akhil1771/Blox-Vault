@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { MessageFlags, PermissionFlagsBits } from 'discord.js';
 import {
   DEPOSIT_AMOUNTS,
+  accountPanel,
   betCancelPanel,
   betConfirmPanel,
   betExpiredPanel,
@@ -418,6 +419,7 @@ export function createInteractionHandler({
   async function creditPayout(guildId, userId, payout, profit) {
     const { wallet } = await store.updateWallet(guildId, userId, (wallet) => {
       wallet.balance += payout;
+      wallet.netProfit = (wallet.netProfit ?? 0) + profit;
       if (profit > 0) {
         wallet.wins += 1;
         wallet.totalWon += profit;
@@ -443,6 +445,29 @@ export function createInteractionHandler({
 
   async function handleWallet(interaction) {
     await interaction.deferReply();
+    const wallet = await store.getWallet(interaction.guildId, interaction.user.id);
+    await interaction.editReply({
+      components: [walletPanel(wallet, walletUserFrom(interaction))],
+      flags: V2_FLAG,
+    });
+  }
+
+  async function handleAccount(interaction) {
+    await interaction.deferReply();
+    const [wallet, room] = await Promise.all([
+      store.getWallet(interaction.guildId, interaction.user.id),
+      rooms
+        ? rooms.findOwnedRoom(interaction.guildId, interaction.user.id)
+        : Promise.resolve(null),
+    ]);
+    await interaction.editReply({
+      components: [accountPanel({ wallet, user: walletUserFrom(interaction), room })],
+      flags: V2_FLAG,
+    });
+  }
+
+  async function handleAccountWallet(interaction) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const wallet = await store.getWallet(interaction.guildId, interaction.user.id);
     await interaction.editReply({
       components: [walletPanel(wallet, walletUserFrom(interaction))],
@@ -580,6 +605,13 @@ export function createInteractionHandler({
     if (rooms && session.roomId) {
       await rooms.completeGame(session.roomId);
     }
+  }
+
+  async function recordExpiredLoss(session) {
+    await store.updateWallet(session.guildId, session.userId, (wallet) => {
+      wallet.netProfit = (wallet.netProfit ?? 0) - session.amount;
+    });
+    await finishInteractiveRoom(session);
   }
 
   async function beginBlackjackInRoom(interaction, pending, fee, roomUse, channel) {
@@ -748,6 +780,7 @@ export function createInteractionHandler({
       wallet.balance += payout;
       wallet.totalWagered += amount;
       wallet.totalWon += Math.max(profit, 0);
+      wallet.netProfit = (wallet.netProfit ?? 0) + profit;
       wallet.gamesPlayed += 1;
       if (profit > 0) {
         wallet.wins += 1;
@@ -952,7 +985,7 @@ export function createInteractionHandler({
       blackjackGames.delete(gameId);
       await interaction.deferUpdate();
       await interaction.editReply({ components: [expiredGamePanel('Blackjack')], flags: V2_FLAG });
-      await finishInteractiveRoom(session);
+      await recordExpiredLoss(session);
       return;
     }
     if (!['hit', 'stand'].includes(action)) {
@@ -1039,7 +1072,7 @@ export function createInteractionHandler({
       minesGames.delete(gameId);
       await interaction.deferUpdate();
       await interaction.editReply({ components: [expiredGamePanel('Mines')], flags: V2_FLAG });
-      await finishInteractiveRoom(session);
+      await recordExpiredLoss(session);
       return;
     }
     if (session.settling) {
@@ -1403,6 +1436,9 @@ export function createInteractionHandler({
       case 'wallet':
         await handleWallet(interaction);
         break;
+      case 'account':
+        await handleAccount(interaction);
+        break;
       case 'deposit':
         await handleDeposit(interaction);
         break;
@@ -1455,6 +1491,12 @@ export function createInteractionHandler({
       } else if (interaction.isButton() && interaction.customId === 'wallet:deposit') {
         await handleWalletDeposit(interaction);
       } else if (interaction.isButton() && interaction.customId === 'wallet:room') {
+        await handleWalletRoom(interaction);
+      } else if (interaction.isButton() && interaction.customId === 'account:wallet') {
+        await handleAccountWallet(interaction);
+      } else if (interaction.isButton() && interaction.customId === 'account:deposit') {
+        await handleWalletDeposit(interaction);
+      } else if (interaction.isButton() && interaction.customId === 'account:room') {
         await handleWalletRoom(interaction);
       } else if (interaction.isButton() && interaction.customId.startsWith('room:back:')) {
         await handleRoomBack(interaction);

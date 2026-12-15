@@ -74,5 +74,9 @@ export function loadConfig(env = process.env) {
     ticketLifetimeMs:
       readInt(env, 'TICKET_LIFETIME_MINUTES', 15, { min: 1, max: 10_080 }) * 60_000,
     port: readInt(env, 'PORT', 3000, { min: 1, max: 65_535 }),
+    keepAliveUrl:
+      String(env.KEEP_ALIVE_URL ?? '').trim() ||
+      String(env.RENDER_EXTERNAL_URL ?? '').trim() ||
+      null,
   };
 }

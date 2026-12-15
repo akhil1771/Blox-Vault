@@ -12,6 +12,7 @@ import {
 } from '../src/rooms.js';
 import {
   BRAND_COLOR,
+  accountPanel,
   betCancelPanel,
   betConfirmPanel,
   betExpiredPanel,
@@ -691,6 +692,18 @@ test('new wallet, bet, and room panels are purple Components V2 cards with no em
     members: new Set(['222222222222222222']),
   };
   const panels = [
+    accountPanel({
+      wallet: {
+        balance: 1000,
+        totalWagered: 200,
+        totalWon: 300,
+        netProfit: -75,
+        gamesPlayed: 4,
+        wins: 2,
+      },
+      user: { displayName: 'Akhil', avatarUrl: 'https://cdn.example.com/avatar.png' },
+      room,
+    }),
     walletPanel(
       { balance: 1000, totalWagered: 200, totalWon: 300, gamesPlayed: 4, wins: 2 },
       { displayName: 'Akhil', avatarUrl: 'https://cdn.example.com/avatar.png' },

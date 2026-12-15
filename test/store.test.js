@@ -23,6 +23,7 @@ test('JSON wallet store starts with the starting balance and persists updates', 
     balance: 1000,
     totalWagered: 0,
     totalWon: 0,
+    netProfit: 0,
     gamesPlayed: 0,
     wins: 0,
   });
@@ -30,9 +31,11 @@ test('JSON wallet store starts with the starting balance and persists updates', 
   const { wallet } = await store.updateWallet('guild-1', 'user-1', (wallet) => {
     wallet.balance -= 250;
     wallet.totalWagered += 250;
+    wallet.netProfit = -150;
     return 'done';
   });
   assert.equal(wallet.balance, 750);
+  assert.equal(wallet.netProfit, -150);
   await store.close();
 
   const reloaded = new WalletStore({ dataFile, startingBalance: 1000, logger: silentLogger });
@@ -40,6 +43,7 @@ test('JSON wallet store starts with the starting balance and persists updates', 
   const persisted = await reloaded.getWallet('guild-1', 'user-1');
   assert.equal(persisted.balance, 750);
   assert.equal(persisted.totalWagered, 250);
+  assert.equal(persisted.netProfit, -150);
   await reloaded.close();
 });
 

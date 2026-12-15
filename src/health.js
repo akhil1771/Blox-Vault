@@ -38,3 +38,35 @@ export function startHealthServer({ port, getBotStatus, logger = console }) {
 
   return server;
 }
+
+/**
+ * Pings the service /health endpoint on a timer so Render free web services
+ * do not spin down from idle traffic.
+ */
+export function startKeepAlive({
+  url,
+  intervalMs = 10 * 60_000,
+  logger = console,
+  fetchImpl = fetch,
+}) {
+  const base = String(url ?? '').trim();
+  if (!base) {
+    return () => {};
+  }
+  const target = `${base.replace(/\/+$/, '')}/health`;
+  const ping = async () => {
+    try {
+      const response = await fetchImpl(target);
+      if (!response.ok) {
+        logger.warn(`[keepalive] Ping to ${target} returned ${response.status}.`);
+      }
+    } catch (error) {
+      logger.warn(`[keepalive] Ping to ${target} failed: ${error.message}`);
+    }
+  };
+  const timer = setInterval(() => {
+    void ping();
+  }, intervalMs);
+  timer.unref?.();
+  return () => clearInterval(timer);
+}

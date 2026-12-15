@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS wallets (
   balance BIGINT NOT NULL DEFAULT 0,
   total_wagered BIGINT NOT NULL DEFAULT 0,
   total_won BIGINT NOT NULL DEFAULT 0,
+  net_profit BIGINT NOT NULL DEFAULT 0,
   games_played INTEGER NOT NULL DEFAULT 0,
   wins INTEGER NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -18,14 +19,18 @@ CREATE TABLE IF NOT EXISTS wallets (
   PRIMARY KEY (guild_id, user_id)
 )`;
 
+const MIGRATE_SQL = `
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS net_profit BIGINT NOT NULL DEFAULT 0`;
+
 const UPSERT_SQL = `
 INSERT INTO wallets (
-  guild_id, user_id, balance, total_wagered, total_won, games_played, wins, updated_at
-) VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
+  guild_id, user_id, balance, total_wagered, total_won, net_profit, games_played, wins, updated_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
 ON CONFLICT (guild_id, user_id) DO UPDATE SET
   balance = EXCLUDED.balance,
   total_wagered = EXCLUDED.total_wagered,
   total_won = EXCLUDED.total_won,
+  net_profit = EXCLUDED.net_profit,
   games_played = EXCLUDED.games_played,
   wins = EXCLUDED.wins,
   updated_at = NOW()`;
@@ -37,6 +42,7 @@ function blankWallet(startingBalance) {
     balance: startingBalance,
     totalWagered: 0,
     totalWon: 0,
+    netProfit: 0,
     gamesPlayed: 0,
     wins: 0,
   };
@@ -90,6 +96,7 @@ export class WalletStore {
         logger.error(`[db] PostgreSQL client error: ${error.message}`);
       });
       await this.#pool.query(CREATE_TABLE_SQL);
+      await this.#pool.query(MIGRATE_SQL);
       logger.log('[db] Connected to PostgreSQL.');
     } else {
       const dir = path.dirname(dataFile);
@@ -167,12 +174,15 @@ export class WalletStore {
         throw new Error(`Invalid wallet value for ${field}.`);
       }
     }
+    if (!Number.isSafeInteger(wallet.netProfit)) {
+      throw new Error('Invalid wallet value for netProfit.');
+    }
   }
 
   async #load(guildId, userId) {
     if (this.#pool) {
       const { rows } = await this.#pool.query(
-        `SELECT balance, total_wagered, total_won, games_played, wins
+        `SELECT balance, total_wagered, total_won, net_profit, games_played, wins
          FROM wallets WHERE guild_id = $1 AND user_id = $2`,
         [guildId, userId],
       );
@@ -184,6 +194,7 @@ export class WalletStore {
         balance: Number(row.balance),
         totalWagered: Number(row.total_wagered),
         totalWon: Number(row.total_won),
+        netProfit: Number(row.net_profit),
         gamesPlayed: Number(row.games_played),
         wins: Number(row.wins),
       };
@@ -206,6 +217,7 @@ export class WalletStore {
         String(wallet.balance),
         String(wallet.totalWagered),
         String(wallet.totalWon),
+        String(wallet.netProfit),
         wallet.gamesPlayed,
         wallet.wins,
       ]);

@@ -16,6 +16,10 @@ export const commandData = [
     .setDescription('View your Robux wallet balance and game stats.'),
 
   new SlashCommandBuilder()
+    .setName('account')
+    .setDescription('View your account dashboard with balance, profit and loss, and room.'),
+
+  new SlashCommandBuilder()
     .setName('deposit')
     .setDescription('Open a private ticket to deposit Robux.'),
 

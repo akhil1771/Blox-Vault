@@ -7,6 +7,7 @@ A Discord gambling and Robux wallet bot. It has eight slash games, animated resu
 | Command | What it does |
 | --- | --- |
 | `/wallet` | Shows your profile picture, name, balance, games played, wins, win rate, total wagered, and total winnings. It also has **Deposit** and **My Room** buttons. Everyone in the channel can see the reply. |
+| `/account` | Shows your account dashboard: available balance, active coin, pending withdrawals, overall profit and loss, bets, win rate, and your private room. It also has **Wallet**, **Deposit**, and **My Room** buttons. Everyone in the channel can see the reply. |
 | `/deposit` | Opens a private ticket channel for you. You pick a Robux amount from the menu and the bot replies that deposits are coming soon. |
 | `/room` | Opens your private room panel. If you do not own a room, it shows room plans to buy. If you own a room, it shows **Add Member**, **Remove Member**, and **Close Room** in a dropdown. |
 | `/coinflip amount choice` | Flip a coin. Pick `heads` or `tails`. A win pays 2x. |
@@ -104,6 +105,7 @@ Then create a Render Postgres database and add its internal connection string to
 | `ROOM_CATEGORY_ID` | No | — | Category for private gambling rooms. If empty, the bot uses or creates **Gambling Rooms**. |
 | `STAFF_ROLE_ID` | No | — | Role that can see tickets and close them. It cannot use the depositor's amount menu. |
 | `TICKET_LIFETIME_MINUTES` | No | `15` | Minutes before a deposit ticket closes itself (1 to 10080). |
+| `KEEP_ALIVE_URL` | No | — | Public URL the bot pings every 10 minutes to stay awake. Render sets `RENDER_EXTERNAL_URL` automatically, and the bot uses it when `KEEP_ALIVE_URL` is empty. |
 
 ## Run locally
 
@@ -125,9 +127,20 @@ npm run check
 npm test
 ```
 
-## Render free plan notes
+## Keeping the bot awake on Render
 
-- Free web services spin down after a period without inbound HTTP traffic. To keep the bot online, call `https://<your-service>.onrender.com/health` every 5 to 10 minutes with a free uptime monitor, or use a paid instance.
+Render free web services spin down after about 15 minutes without inbound HTTP traffic. When the service is asleep, Discord commands stop working until something wakes it.
+
+This project has three ways to keep it awake:
+
+1. **Self keep-alive (included).** On Render, the bot reads `RENDER_EXTERNAL_URL` and pings its own `/health` endpoint every 10 minutes. This counts as inbound traffic and usually stops the spin-down. It cannot wake a service that is already asleep, for example right after a deploy.
+2. **Free external monitor (recommended).** Create a free monitor at UptimeRobot, Better Stack, or cron-job.org and point it at `https://<your-service>.onrender.com/health` every 5 minutes. An external ping also wakes the service after a deploy or a rare sleep.
+3. **GitHub Actions keep-alive (included).** The workflow `.github/workflows/keep-alive.yml` pings `/health` every 5 minutes. To turn it on, open your GitHub repository > **Settings** > **Secrets and variables** > **Actions** > **Variables**, add a repository variable named `BLOX_VAULT_URL` with value `https://<your-service>.onrender.com`, then run the workflow once from the **Actions** tab. If the variable is empty, the workflow does nothing.
+
+If you need the bot to never spin down and cannot use a monitor, upgrade the Render web service to a paid instance.
+
+Other Render free plan notes:
+
 - Free Render Postgres databases expire 30 days after creation. Upgrade or back up before that date, or the wallet data will be lost.
 - Do not commit `.env` or your bot token.
 
@@ -143,5 +156,5 @@ npm test
 | `src/tickets.js` | Private deposit ticket creation, expiry, and cleanup. |
 | `src/rooms.js` | Private gambling rooms, room plans, pricing, members, expiry, and cleanup. |
 | `src/ui.js` | Purple panels, menus, and buttons. |
-| `src/health.js` | HTTP `/health` endpoint for Render. |
+| `src/health.js` | HTTP `/health` endpoint and self keep-alive ping for Render. |
 | `render.yaml` | Render Blueprint with the web service and Postgres database. |
