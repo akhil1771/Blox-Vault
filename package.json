@@ -1,0 +1,21 @@
+{
+  "name": "blox-vault",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Blox Vault - a Robux wallet and gambling bot for Discord.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test",
+    "check": "node --check src/index.js && node --check src/config.js && node --check src/commands.js && node --check src/games.js && node --check src/store.js && node --check src/ui.js && node --check src/tickets.js && node --check src/interactions.js && node --check src/health.js"
+  },
+  "engines": {
+    "node": ">=20.18.0"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "dotenv": "^18.0.10",
+    "pg": "^8.23.1"
+  }
+}

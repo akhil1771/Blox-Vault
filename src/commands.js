@@ -1,0 +1,76 @@
+import { REST, Routes, SlashCommandBuilder } from 'discord.js';
+import { LIMBO_MAX_TARGET, LIMBO_MIN_TARGET, MAX_BET } from './games.js';
+
+function amountOption(option) {
+  return option
+    .setName('amount')
+    .setDescription('Robux to bet')
+    .setRequired(true)
+    .setMinValue(1)
+    .setMaxValue(MAX_BET);
+}
+
+export const commandData = [
+  new SlashCommandBuilder()
+    .setName('wallet')
+    .setDescription('View your Robux wallet balance and game stats.'),
+
+  new SlashCommandBuilder()
+    .setName('deposit')
+    .setDescription('Open a private ticket to deposit Robux.'),
+
+  new SlashCommandBuilder()
+    .setName('coinflip')
+    .setDescription('Bet Robux on a coin flip. A win pays 2x.')
+    .addIntegerOption(amountOption)
+    .addStringOption((option) =>
+      option
+        .setName('choice')
+        .setDescription('Pick heads or tails')
+        .setRequired(true)
+        .addChoices(
+          { name: 'Heads', value: 'heads' },
+          { name: 'Tails', value: 'tails' },
+        ),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('limbo')
+    .setDescription('Pick a multiplier and test your luck.')
+    .addIntegerOption(amountOption)
+    .addNumberOption((option) =>
+      option
+        .setName('target')
+        .setDescription('Win multiplier from 1.01x to 100x (default 2x)')
+        .setMinValue(LIMBO_MIN_TARGET)
+        .setMaxValue(LIMBO_MAX_TARGET),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('dice')
+    .setDescription('Guess a dice roll from 1 to 6. An exact match pays 6x.')
+    .addIntegerOption(amountOption)
+    .addIntegerOption((option) =>
+      option
+        .setName('guess')
+        .setDescription('Your guess from 1 to 6')
+        .setRequired(true)
+        .setMinValue(1)
+        .setMaxValue(6),
+    ),
+
+  new SlashCommandBuilder()
+    .setName('slots')
+    .setDescription('Spin the slot machine and bet Robux.')
+    .addIntegerOption(amountOption),
+].map((command) => command.toJSON());
+
+export async function registerCommands(config, logger = console) {
+  const rest = new REST({ version: '10' }).setToken(config.botToken);
+  const registered = await rest.put(
+    Routes.applicationGuildCommands(config.clientId, config.guildId),
+    { body: commandData },
+  );
+  logger.log(`[commands] Registered ${registered.length} commands in guild ${config.guildId}.`);
+  return registered;
+}

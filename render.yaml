@@ -1,0 +1,29 @@
+databases:
+  - name: blox-vault-db
+    databaseName: bloxvault
+    user: bloxvault
+    plan: free
+    region: oregon
+
+services:
+  - type: web
+    name: blox-vault
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: DATABASE_URL
+        fromDatabase:
+          name: blox-vault-db
+          property: connectionString
+      - key: BOT_TOKEN
+        sync: false
+      - key: CLIENT_ID
+        sync: false
+      - key: GUILD_ID
+        sync: false
